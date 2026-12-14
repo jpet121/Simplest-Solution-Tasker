@@ -315,7 +315,7 @@ class Controls(unittest.TestCase):
             self.cli("unlock", "--confirm", locked["record"]["token"], code=2)
         token = "e" * 32
         tasker.atomic_json(self.root / ".control/write.lock",
-                           {"token": token, "pid": 4294967294, "host": socket.gethostname(), "time": tasker.now()})
+                           {"token": token, "pid": 2147483647, "host": socket.gethostname(), "time": tasker.now()})
         self.cli("unlock", "--confirm", token)
         self.assertEqual(self.cli("resume", "--id", first)["state"]["id"], first)
 
