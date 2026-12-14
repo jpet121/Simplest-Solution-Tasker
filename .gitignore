@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.log
+DBG-*.json
+.venv/
+.env
+.env.*
+.pytest_cache/
+.ruff_cache/
+/runs/
+/archives/
+/.control/
+/build/
+/verification/
+/dist/
+/references/*
+!/references/README.md
