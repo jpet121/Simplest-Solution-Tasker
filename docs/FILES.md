@@ -18,7 +18,6 @@ Keep .tasker.json as root identity and learning/lessons.json as the sanitized re
 Preserve real requests, copied sources, outputs, decisions, debug evidence, and original review contexts under runs/.
 Preserve archive ZIPs/receipts under archives/ and control journals under .control/.
 Keep referenced historical evidence paths intact; avoid flattening user data to improve source-tree metrics.
-Consult BUILD_VERIFICATION.md for current cleanup evidence and consolidated historical build material.
 Treat preserved old build exercises separately from active runs and initial reviewer context.
 
-Read README.md for public setup and docs/VERIFICATION.md for checks.
+Read README.md for public setup and BUILD_VERIFICATION.md for checks.

@@ -61,4 +61,4 @@ Inspect unlock before confirming release of a dead local-process lock; investiga
 Copy the complete folder to transfer existing work, including learning and history.
 Use scaffold for a clean installation or preservation-aware comparison; preserve user edits and an empty fresh lesson registry.
 Follow [record formats](docs/RECORDS.md) and [the file map](docs/FILES.md) when maintaining this package.
-Consult BUILD_VERIFICATION.md for current cleanup evidence and historical pointers.
+Follow [verification](BUILD_VERIFICATION.md) for current source checks and evidence limits.
