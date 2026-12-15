@@ -8,17 +8,15 @@ For software, establish data/interfaces, ownership, environment, prerequisites, 
 
 ## Decide execution form and primary languages
 
-Read the approved requirements and selected solution evidence before implementation planning.
-Determine whether to run existing tools, create scripts, or build an application.
-Choose Python only, Rust only, or Python + Rust when custom software is required.
-Mark primary language not applicable when existing tools or ordinary files satisfy the outcome without custom code.
-Honor explicit mandates; justify the choice through requirement IDs, existing code/interfaces, deployment, performance, and maintenance needs.
-Assign each primary language a necessary responsibility when selecting both.
-Count incidental build/test utilities separately from the application's primary languages.
-Separate build compilers, developer dependencies, end-user runtimes, and their required versions.
-State which prerequisites are needed now and which can wait until the affected build or execution task.
-Record the decision, rationale, source IDs, assumptions, and revisit trigger once in the existing run decision ledger.
-Reference that decision from SOLUTION.md and BUILD_HANDOFF.md; carry essential unresolved conflicts as affected blockers.
+Read approved requirements and solution evidence before implementation planning.
+Select existing tools, scripts, or an application.
+Choose Python only, Rust only, or Python + Rust for custom software; justify each language's necessary responsibility.
+Mark primary language not applicable when existing tools or ordinary files need no custom software.
+Honor source mandates; cite deciding requirements, existing interfaces, deployment, performance, and maintenance constraints.
+Separate primary languages, incidental utilities, compilers, developer dependencies, and end-user runtimes.
+Record prerequisite versions and timing: needed now or at a later build/run task.
+Save rationale, source IDs, assumptions, and revisit trigger once in the run decision ledger.
+Reference that decision in SOLUTION.md and BUILD_HANDOFF.md; carry unresolved conflicts as affected blockers.
 Probe consequential uncertainty with the smallest authorized check.
 Derive acceptance from requirements rather than the first implementation.
 

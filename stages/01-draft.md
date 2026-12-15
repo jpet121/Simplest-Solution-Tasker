@@ -17,7 +17,7 @@ Preserve IDs, priorities, acceptance, exclusions, and actual approval state.
 12. Follow the conditional software/UI route when applicable; avoid inventing screens for headless work.
 
 Save DRAFT.md with mechanism, behavior, source/child-case mapping, planned checks, assumptions, alternatives, dependencies, and outstanding decisions.
-Include execution form, the justified primary-language choice, component responsibilities, prerequisites, and the canonical decision reference.
+Include the execution/language decision reference, rationale, component responsibilities, and phased build/run prerequisites.
 Seed FAILURE_REGISTER.md with concrete triggers, required versus predicted outcomes, impact, mitigations, checks, and residual risk.
 Keep generic speculative lists outside required work.
 Record material choices and checkpoint at review with pending questions and next action.

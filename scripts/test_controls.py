@@ -54,7 +54,8 @@ class Controls(unittest.TestCase):
             args += ["--action", action]
         return self.cli(*args)["new_run_started"]
 
-    def cleanup_args(self, action, ids=None, all_runs=False):
+    @staticmethod
+    def cleanup_args(action, ids=None, all_runs=False):
         result = ["start", "--request", "Next request", "--action", action]
         return result + (["--all"] if all_runs else ["--ids", *ids])
 

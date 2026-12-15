@@ -33,8 +33,7 @@ Deliver the complete repaired recommendation in SOLUTION.md.
 Map mandatory requirements and child cases to mechanisms, results, and checks in TRACEABILITY.md.
 Carry substantive failure findings and recovery in FAILURE_REGISTER.md.
 Provide dependency-ordered work, applicable UI/data contracts, IDs, and done/evidence conditions in BUILD_HANDOFF.md.
-Carry the language/execution decision reference, rationale, component responsibilities, and phased build/run prerequisites.
-Check alignment with requirements and required environments before claiming the handoff ready.
+Reference the language decision and phased build/run prerequisites; check requirement and environment alignment before declaring readiness.
 Report readiness, named blockers, unresolved choices, and limits explicitly.
 Checkpoint completion only from substantive outputs and current practitioner/outside closure.
 Keep reviewed provisional/blocked work distinct from fresh ready design and from actual product implementation or approval.
