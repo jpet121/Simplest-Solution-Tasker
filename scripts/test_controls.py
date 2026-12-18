@@ -64,6 +64,34 @@ class Controls(unittest.TestCase):
         result = self.cli(*args, "--confirm", preview["confirmation_token"], code=code)
         return preview, result
 
+    def test_resume_summary(self):
+        run = self.start()
+        args = ("resume", "--id", run)
+        before = tasker.inventory(self.root)
+        full = self.cli(*args)
+        brief = self.cli(*args, "--summary")
+        known = []
+        for scope in ("root", "run"):
+            key = scope + "_decisions"
+            self.assertEqual(brief[key]["text"].splitlines(), full[key].splitlines())
+            known.extend([f"--known-{scope}-sha256", brief[key]["sha256"]])
+        again = self.cli(*args, "--summary", *known)
+        for key in ("root_decisions", "run_decisions"):
+            self.assertNotIn("text", again[key])
+        for key in ("snapshot", "claim_evidence", "change_history"):
+            self.assertNotIn(key, brief["state"])
+            self.assertEqual(brief["state"][key + "_count"], len(full["state"][key]))
+        for key in ("current_review", "current_claims", "changed_since_checkpoint", "read_next"):
+            self.assertEqual(again[key], full[key])
+        self.assertEqual(before, tasker.inventory(self.root))
+        path = self.root / "runs" / run / "DECISIONS.md"
+        path.write_text("Updated Ω", encoding="utf-8")
+        changed = self.cli(*args, "--summary", *known)
+        self.assertEqual(changed["run_decisions"]["text"], "Updated Ω")
+        self.assertNotIn("text", changed["root_decisions"])
+        self.assertTrue(changed["changed_since_checkpoint"])
+        self.assertIn("text", self.cli(*args, "--summary", "--known-root-sha256", "bad")["root_decisions"])
+
     def test_list_is_read_only(self):
         self.start()
         before = tasker.inventory(self.root)
@@ -315,8 +343,10 @@ class Controls(unittest.TestCase):
             self.assertTrue(locked["local_process_alive"])
             self.cli("unlock", "--confirm", locked["record"]["token"], code=2)
         token = "e" * 32
+        with subprocess.Popen([sys.executable, "-B", "-c", "pass"]) as child:
+            child.wait()
         tasker.atomic_json(self.root / ".control/write.lock",
-                           {"token": token, "pid": 2147483647, "host": socket.gethostname(), "time": tasker.now()})
+                           {"token": token, "pid": child.pid, "host": socket.gethostname(), "time": tasker.now()})
         self.cli("unlock", "--confirm", token)
         self.assertEqual(self.cli("resume", "--id", first)["state"]["id"], first)
 

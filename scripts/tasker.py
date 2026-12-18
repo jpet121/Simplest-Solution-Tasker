@@ -485,17 +485,41 @@ def start(root, args):
         return {'new_run_started': create_run(root, spec)}, 0
 
 
+def resume_decisions(root, folder, args):
+    result = {}
+    for scope, base in (("root", root), ("run", folder)):
+        path = base / "DECISIONS.md"
+        key = scope + "_decisions"
+        if not args.summary:
+            result[key] = path.read_text(encoding="utf-8")
+            continue
+        data = path.read_bytes()
+        sha = digest(data)
+        entry = {"path": path.relative_to(root).as_posix(), "sha256": sha}
+        if getattr(args, "known_" + scope + "_sha256") != sha:
+            entry["text"] = data.decode("utf-8")
+        result[key] = entry
+    return result
+
+
+def summary_state(state):
+    brief = state.copy()
+    for key in ("snapshot", "claim_evidence", "change_history"):
+        brief[key + "_count"] = len(brief.pop(key, []))
+    return dict(brief, details="state.json", flags_are_historical=True)
+
+
 def resume(root, args):
     folder = run_path(root, args.id)
     state = read_json(folder / "state.json")
     changed = changes(state.get("snapshot", {}), run_snapshot(root, folder))
     from quality import review_status, claim_status
-    return {"run": "runs/" + args.id, "state": state, "changed_since_checkpoint": changed,
+    return {"run": "runs/" + args.id, "state": summary_state(state) if args.summary else state,
+            "changed_since_checkpoint": changed,
             "current_review": review_status(root, folder),
             "current_claims": claim_status(root, folder, state),
             "change_instruction": "Preserve changes; consult decisions for known reasons; flag unknown reasons; reopen affected work only",
-            "root_decisions": (root / "DECISIONS.md").read_text(encoding="utf-8"),
-            "run_decisions": (folder / "DECISIONS.md").read_text(encoding="utf-8"),
+            **resume_decisions(root, folder, args),
             "read_next": ["runs/" + args.id + "/REQUEST.md", "runs/" + args.id + "/sources.json",
                           "stages/01-draft.md" if state["stage"] == "draft" else "stages/02-review-repair.md"
                           if state["stage"] == "review" else "runs/" + args.id + "/" + (state["authoritative_output"] or "SOLUTION.md")]}, 0
@@ -667,6 +691,9 @@ def parser():
     p.add_argument("--confirm")
     p = commands.add_parser("resume", help="Read checkpoint, applicable decisions, changes and reading route")
     p.add_argument("--id", required=True)
+    p.add_argument("--summary", action="store_true", help="Condense saved history while retaining live checks")
+    for scope in ("root", "run"):
+        p.add_argument(f"--known-{scope}-sha256", help=f"With --summary omit {scope} decisions already read at this SHA-256")
     p = commands.add_parser("checkpoint", help="Save stage and change audit after performing the stage work")
     p.add_argument("--id", required=True)
     p.add_argument("--stage", required=True, choices=["draft", "review", "complete"])

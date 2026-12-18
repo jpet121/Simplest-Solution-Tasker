@@ -1,6 +1,6 @@
 # Record and apply decisions
 
-Read root DECISIONS.md and the selected run's DECISIONS.md before affected work.
+Read root DECISIONS.md and the selected run's DECISIONS.md before affected work. Resume text counts. Reuse only matching, fully retained reads.
 Apply operative choices within their actual authority, scope, and explicit supersession.
 Treat root entries as lasting operation and run entries as request-local choices.
 Promote a local choice only on explicit owner direction.

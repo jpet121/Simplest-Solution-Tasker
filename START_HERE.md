@@ -24,7 +24,7 @@ Use Python 3.10+ for file controls and the agent or a person for judgment.
 > Inventory this run's project facts. Retrieve applicable current lessons and explain conflicts or justified local exceptions.
 
 Find current work under runs/<run-id>/.
-Read SOLUTION.md and BUILD_HANDOFF.md for the selected design and next implementation destination.
+Read the selected run’s SOLUTION.md and its BUILD_HANDOFF.md for the selected design and next implementation destination.
 Keep actual implementation separate from solution selection.
 
 ## Run controls
@@ -34,7 +34,7 @@ Use `py -3` on Windows or `python3` on Debian, from this folder.
 ```text
 py -3 scripts/tasker.py list
 py -3 scripts/tasker.py start --request "Select a solution for these requirements" --input "path/to/REQUIREMENTS.md"
-py -3 scripts/tasker.py resume --id <run-id>
+py -3 scripts/tasker.py resume --id <run-id> --summary
 py -3 scripts/tasker.py --help
 ```
 
@@ -61,4 +61,7 @@ Inspect unlock before confirming release of a dead local-process lock; investiga
 Copy the complete folder to transfer existing work, including learning and history.
 Use scaffold for a clean installation or preservation-aware comparison; preserve user edits and an empty fresh lesson registry.
 Follow [record formats](docs/RECORDS.md) and [the file map](docs/FILES.md) when maintaining this package.
+
+## If verifying the public source
+
 Follow [verification](BUILD_VERIFICATION.md) for current source checks and evidence limits.
