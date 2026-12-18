@@ -1,6 +1,6 @@
 # Record and apply decisions
 
-Read root DECISIONS.md and the selected run's DECISIONS.md before affected work. Resume text counts. Reuse only matching, fully retained reads.
+Always check selected run decisions. Resume text counts. Without a current index read the complete root ledger. Reuse only matching, fully retained reads. An index never counts as a full read.
 Apply operative choices within their actual authority, scope, and explicit supersession.
 Treat root entries as lasting operation and run entries as request-local choices.
 Promote a local choice only on explicit owner direction.
@@ -23,3 +23,9 @@ Surface consequential unresolved meaning or authority conflicts; continue indepe
 Preserve material source amendments and obtain affected independent interpretation before dependent work.
 Avoid treating an engineering classification as permission to disguise an owner scope change.
 Keep approval and user validation tied to actual evidence and current artifacts.
+
+## Step 3 decision index
+
+Use only when Resume returns index_current for the root. Read the full entry for affected decisions, conflicts, scope changes or missing details. Fall back to the entire ledger on mismatch. Always check run decisions.
+
+No workspace decisions are recorded in the public template. Read the complete ledger on drift.

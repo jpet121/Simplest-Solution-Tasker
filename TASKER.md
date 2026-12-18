@@ -7,10 +7,10 @@ Preserve request, inputs, IDs, priorities, acceptance cases, exact units, exclus
 
 ## Operate
 
-Read root DECISIONS.md and [decision rules](docs/DECISIONS.md). Resume text counts.
+Read [decision rules](docs/DECISIONS.md). Unless Resume confirms the current index, read the full root ledger. Expand affected entries before decisions.
 Use scripts/tasker.py for creation, cleanup, recovery and checkpoints. Show active runs for owner choice before starting alongside them. Keep inspection and List read-only.
 
-Resume with `scripts/tasker.py resume --id <id> --summary`. Supply --known-root-sha256 or --known-run-sha256 only for fully retained reads at that hash. Omit if uncertain. Drop --summary for detail.
+Resume with `scripts/tasker.py resume --id <id> --summary --indexed`. Supply --known-root-sha256 or --known-run-sha256 only for fully retained reads at that hash. Omit if uncertain. Drop --summary for detail.
 Check returned state, decisions, changes, current_review and current_claims before reuse. Read only selected request, source inventory and relevant inputs. Apply operative decisions before affected actions. Resolve material gaps and reopen affected work only.
 
 | Work | Follow |

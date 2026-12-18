@@ -34,9 +34,11 @@ Use `py -3` on Windows or `python3` on Debian, from this folder.
 ```text
 py -3 scripts/tasker.py list
 py -3 scripts/tasker.py start --request "Select a solution for these requirements" --input "path/to/REQUIREMENTS.md"
-py -3 scripts/tasker.py resume --id <run-id> --summary
+py -3 scripts/tasker.py resume --id <run-id> --summary --indexed
 py -3 scripts/tasker.py --help
 ```
+
+With --indexed, read docs/DECISIONS.md if root_decisions.index_current is true. Otherwise inspect the returned full text. Read all applicable entries and run choices. Never pass a known hash for an index-only read.
 
 Use --request-file for UTF-8 request bytes and repeat --input for relevant files or folders.
 Choose Archive, Delete, Keep, or Cancel when existing runs appear.

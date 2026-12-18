@@ -485,6 +485,10 @@ def start(root, args):
         return {'new_run_started': create_run(root, spec)}, 0
 
 
+# Reconcile the guide against every operative decision before refreshing.
+DECISION_INDEX = "e47932926ffae00a3554bb90dde424100a4d947e5dea2e0f4c3bac7870523f82"
+
+
 def resume_decisions(root, folder, args):
     result = {}
     for scope, base in (("root", root), ("run", folder)):
@@ -496,7 +500,16 @@ def resume_decisions(root, folder, args):
         data = path.read_bytes()
         sha = digest(data)
         entry = {"path": path.relative_to(root).as_posix(), "sha256": sha}
-        if getattr(args, "known_" + scope + "_sha256") != sha:
+        if scope == "root" and getattr(args, "indexed", False):
+            guide = root / "docs/DECISIONS.md"
+            pair = [data.decode("utf-8").replace("\r\n", "\n"), guide.read_text(encoding="utf-8")]
+            current = digest(canonical(pair).encode("utf-8")) == DECISION_INDEX
+            entry["index_current"] = current
+            if current:
+                entry["read"] = "docs/DECISIONS.md"
+            else:
+                entry["text"] = data.decode("utf-8")
+        elif getattr(args, "known_" + scope + "_sha256") != sha:
             entry["text"] = data.decode("utf-8")
         result[key] = entry
     return result
@@ -510,6 +523,7 @@ def summary_state(state):
 
 
 def resume(root, args):
+    require(not getattr(args, "indexed", False) or args.summary, "--indexed requires --summary")
     folder = run_path(root, args.id)
     state = read_json(folder / "state.json")
     changed = changes(state.get("snapshot", {}), run_snapshot(root, folder))
@@ -691,6 +705,7 @@ def parser():
     p.add_argument("--confirm")
     p = commands.add_parser("resume", help="Read checkpoint, applicable decisions, changes and reading route")
     p.add_argument("--id", required=True)
+    p.add_argument("--indexed", action="store_true", help="Use reviewed root index on exact match with --summary")
     p.add_argument("--summary", action="store_true", help="Condense saved history while retaining live checks")
     for scope in ("root", "run"):
         p.add_argument(f"--known-{scope}-sha256", help=f"With --summary omit {scope} decisions already read at this SHA-256")

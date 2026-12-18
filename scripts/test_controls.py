@@ -64,6 +64,22 @@ class Controls(unittest.TestCase):
         result = self.cli(*args, "--confirm", preview["confirmation_token"], code=code)
         return preview, result
 
+    def test_index_drift(self):
+        args = ("resume", "--id", self.start(), "--indexed")
+        self.cli(*args, code=2)
+        brief = self.cli(*args, "--summary")
+        self.assertTrue(brief["root_decisions"]["index_current"])
+        self.assertNotIn("text", brief["root_decisions"])
+        self.assertIn("text", brief["run_decisions"])
+        for name in ("docs/DECISIONS.md", "DECISIONS.md"):
+            path = self.root / name
+            old = path.read_bytes()
+            path.write_bytes(old + b" amended")
+            entry = self.cli(*args, "--summary")["root_decisions"]
+            self.assertFalse(entry["index_current"])
+            self.assertIn("text", entry)
+            path.write_bytes(old)
+
     def test_resume_summary(self):
         run = self.start()
         args = ("resume", "--id", run)
