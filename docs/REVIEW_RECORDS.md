@@ -19,7 +19,7 @@ Save a registration record with actual values:
 ```
 
 Include all relevant inventoried sources and governing owner amendments.
-Use kind practitioner, outside, or specialist as appropriate.
+Match the registered remit to practitioner, outside, or specialist.
 Avoid legitimizing drafts or lessons by copying them into inputs/.
 
 ```text

@@ -64,6 +64,6 @@ Copy the complete folder to transfer existing work, including learning and histo
 Use scaffold for a clean installation or preservation-aware comparison; preserve user edits and an empty fresh lesson registry.
 Follow [record formats](docs/RECORDS.md) and [the file map](docs/FILES.md) when maintaining this package.
 
-## If verifying the public source
+## If auditing build history
 
-Follow [verification](BUILD_VERIFICATION.md) for current source checks and evidence limits.
+Consult BUILD_VERIFICATION.md for current cleanup evidence and historical pointers.

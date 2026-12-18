@@ -2,6 +2,7 @@
 """Isolated behavioral checks. Never targets the operator's real runs."""
 from __future__ import annotations
 import argparse
+from functools import partial
 import contextlib
 import datetime as dt
 import io
@@ -11,27 +12,42 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
 import tasker
 from scaffold import install
-from test_quality import seed_reviews
+from test_quality import seed_reviews, setup_workspace
 
 SOURCE = Path(__file__).resolve().parent.parent
+WINDOWS = os.name == "nt"
 WORKSPACE = Path.cwd() / "work"
 
 
+def interrupt_removal(path, *, remove_marker=False):
+    if remove_marker:
+        (path / '.run.json').unlink()
+    (path / 'DRAFT.md').unlink()
+    raise OSError('Injected interruption during recursive removal')
+
+
 class Controls(unittest.TestCase):
-    def setUp(self):
-        WORKSPACE.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(prefix="tasker-test-", dir=WORKSPACE)
-        self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
-        self.root = self.base / "fixture"
-        install(SOURCE, self.root)
+    def test_archive_tampering_during_partial_removal(self):
+        first = self.start()
+        args = self.cleanup_args('archive', [first])
+        token = self.cli(*args)['confirmation_token']
+        with mock.patch.object(tasker, 'remove_run', side_effect=interrupt_removal):
+            result = self.direct(*args, '--confirm', token, code=2)
+        folder = self.root / 'runs' / first
+        remaining = tasker.inventory(folder)
+        (self.root / result['archives'][first]).write_bytes(b'corrupt')
+        retry = self.cli(*args, '--confirm', token, code=2)
+        self.assertIsNone(retry['new_run_started'])
+        self.assertEqual(remaining, tasker.inventory(folder))
+
+    workspace = WORKSPACE
+    setUp = setup_workspace
 
     def cli(self, *args, code=0, root=None):
         root = root or self.root
@@ -107,6 +123,13 @@ class Controls(unittest.TestCase):
         self.assertNotIn("text", changed["root_decisions"])
         self.assertTrue(changed["changed_since_checkpoint"])
         self.assertIn("text", self.cli(*args, "--summary", "--known-root-sha256", "bad")["root_decisions"])
+
+    def test_incomplete_template_leaves_destination_untouched(self):
+        (self.root / "scripts/quality.py").unlink()
+        destination = self.base / "fresh"
+        with self.assertRaises(tasker.SafetyError):
+            install(self.root, destination)
+        self.assertFalse(destination.exists())
 
     def test_list_is_read_only(self):
         self.start()
@@ -318,6 +341,11 @@ class Controls(unittest.TestCase):
         self.cli("recover", "--archive", "../outside.zip", code=2)
         self.assertTrue((self.root / "runs" / first).exists())
 
+    def test_windows_reparse_flag_without_symlink_mode(self):
+        path = mock.Mock()
+        path.lstat.return_value = mock.Mock(st_mode=0o100644, st_file_attributes=0x420)
+        self.assertTrue(tasker.linked(path))
+
     def test_link_rejection(self):
         first = self.start()
         folder = self.root / "runs" / first
@@ -327,22 +355,8 @@ class Controls(unittest.TestCase):
         try:
             os.symlink(external, link)
         except OSError:
-            # Junctions can be created without symlink privilege on Windows.
-            external_dir = self.base / "external-dir"
-            external_dir.mkdir()
-            (external_dir / "keep.txt").write_text("Protected", encoding="utf-8")
-            junction = folder / "redirect-dir"
-            proc = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(external_dir)],
-                                  capture_output=True, text=True)
-            if proc.returncode:
-                self.fail("Could not create a disposable link/junction fixture: " + proc.stdout + proc.stderr)
-            try:
-                result = self.cli("start", "--request", "Next", "--action", "delete", "--ids", first, code=2)
-                self.assertIn("link/reparse", result["error"])
-                self.assertTrue((external_dir / "keep.txt").exists())
-            finally:
-                # Remove ONLY the junction itself with native os.rmdir, never recurse.
-                os.rmdir(junction)
+            if not WINDOWS:
+                raise
         else:
             try:
                 result = self.cli("start", "--request", "Next", "--action", "delete", "--ids", first, code=2)
@@ -350,6 +364,28 @@ class Controls(unittest.TestCase):
                 self.assertEqual(external.read_text(encoding="utf-8"), "Protected")
             finally:
                 link.unlink()
+
+        # Exercise a directory redirect independently, even with file-link privileges.
+        external_dir = self.base / "external-dir"
+        external_dir.mkdir()
+        (external_dir / "keep.txt").write_text("Protected", encoding="utf-8")
+        junction = folder / "redirect-dir"
+        if WINDOWS:
+            proc = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(external_dir)],
+                                  capture_output=True, text=True)
+            if proc.returncode:
+                self.fail("Could not create a disposable link/junction fixture: " + proc.stdout + proc.stderr)
+        else:
+            os.symlink(external_dir, junction, target_is_directory=True)
+        try:
+            result = self.cli("start", "--request", "Next", "--action", "delete", "--ids", first, code=2)
+            self.assertIn("link/reparse", result["error"])
+            self.assertTrue((external_dir / "keep.txt").exists())
+        finally:
+            if WINDOWS:
+                os.rmdir(junction)
+            else:
+                junction.unlink()
 
     def test_conflicting_writes_and_dead_lock_recovery(self):
         first = self.start()
@@ -437,11 +473,8 @@ class Controls(unittest.TestCase):
             args = self.cleanup_args(action, [first])
             token = self.cli(*args)['confirmation_token']
             folder = self.root / 'runs' / first
-            def partial_remove(path):
-                (path / '.run.json').unlink()
-                (path / 'DRAFT.md').unlink()
-                raise OSError('Injected interruption during recursive removal')
-            with mock.patch.object(tasker, 'remove_run', side_effect=partial_remove):
+            interruption = partial(interrupt_removal, remove_marker=True)
+            with mock.patch.object(tasker, 'remove_run', side_effect=interruption):
                 self.direct(*args, '--confirm', token, code=2)
             result = self.cli(*args, '--confirm', token)
             self.assertFalse(folder.exists())
@@ -452,10 +485,7 @@ class Controls(unittest.TestCase):
         args = self.cleanup_args('archive', [first])
         token = self.cli(*args)['confirmation_token']
         folder = self.root / 'runs' / first
-        def partial_remove(path):
-            (path / 'DRAFT.md').unlink()
-            raise OSError('Injected removal interruption')
-        with mock.patch.object(tasker, 'remove_run', side_effect=partial_remove):
+        with mock.patch.object(tasker, 'remove_run', side_effect=interrupt_removal):
             self.direct(*args, '--confirm', token, code=2)
         (folder / 'new-user-work.md').write_text('Preserve this new work', encoding='utf-8')
         self.cli(*args, '--confirm', token, code=2)
@@ -466,6 +496,5 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--workspace", type=Path, default=WORKSPACE)
     selected, rest = args.parse_known_args()
-    WORKSPACE = selected.workspace.absolute()
+    Controls.workspace = selected.workspace.absolute()
     unittest.main(argv=[sys.argv[0], *rest], verbosity=2)
-

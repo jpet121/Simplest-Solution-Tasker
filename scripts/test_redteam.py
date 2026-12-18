@@ -4,12 +4,27 @@ import unittest
 sys.dont_write_bytecode=True
 import test_quality as fixtures
 import tasker
+import quality
 
 
 class RedTeam(unittest.TestCase):
-    def setUp(self):
-        self.q=fixtures.Quality('runTest');self.q.setUp();self.addCleanup(self.q.doCleanups)
-        self.folder=self.q.folder;self.root=self.q.root;self.run=self.q.id
+    setUp = fixtures.setup_workspace
+
+    def test_recheck_rejects_an_empty_affected_id(self):
+        snapshot = quality.validation_files(self.root, self.folder)
+        change = {'kind': 'engineering_or_operating_change', 'reason': 'Recheck the current method',
+                  'affected_ids': ['R-01', '  '],
+                  'validation_signature': tasker.digest(tasker.canonical(snapshot).encode('utf-8'))}
+        with self.assertRaises(tasker.SafetyError):
+            quality.classify_change(self.root, self.folder, {}, {'change_classification': change})
+
+    def test_released_trace_snapshot_cannot_be_replaced(self):
+        fixtures.seed_reviews(self.q, self.run)
+        entry = quality.review_db(self.folder)['reviewers'][0]
+        self.assertTrue(quality.release_current(self.root, self.folder, entry))
+        trace = self.folder / entry['released_traceability']['path']
+        trace.write_text('Changed after release', encoding='utf-8')
+        self.assertFalse(quality.release_current(self.root, self.folder, entry))
 
     def test_fact_symbols_and_case_preserved(self):
         fixtures.seed_reviews(self.q,self.run)
