@@ -12,6 +12,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -33,6 +34,27 @@ def interrupt_removal(path, *, remove_marker=False):
 
 
 class Controls(unittest.TestCase):
+    def test_inventory_accepts_a_file_edited_before_the_read(self):
+        folder = self.base / "edited"
+        folder.mkdir()
+        path = folder / "request.txt"
+        path.write_bytes(b"draft")
+        time.sleep(0.05)  # Separate creation and modification on Windows.
+        path.write_bytes(b"reviewed")
+        self.assertEqual(tasker.inventory(folder)["files"]["request.txt"]["sha256"],
+                         tasker.digest(b"reviewed"))
+
+    def test_inventory_rejects_handle_metadata_change_during_read(self):
+        folder = self.base / "changed"
+        folder.mkdir()
+        path = folder / "request.txt"
+        path.write_bytes(b"stable bytes")
+        original = path.stat()
+        changed = mock.Mock(wraps=original, st_ctime_ns=original.st_ctime_ns + 1)
+        with mock.patch.object(os, "fstat", side_effect=[original, changed]):
+            with self.assertRaisesRegex(tasker.SafetyError, "metadata changed"):
+                tasker.inventory(folder)
+
     def test_archive_tampering_during_partial_removal(self):
         first = self.start()
         args = self.cleanup_args('archive', [first])

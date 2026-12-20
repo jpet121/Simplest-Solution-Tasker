@@ -128,8 +128,13 @@ def inventory(folder):
                 require(os.path.samestat(info, opened), f'File replaced: {path}')
                 require(opened.st_nlink == 1, f'Shared file: {path}')
                 record = stream_record(stream)
+                finished = os.fstat(stream.fileno())
             after = os.lstat(path)
-            require(info.st_ctime_ns == opened.st_ctime_ns == after.st_ctime_ns,
+            # Windows can report creation time by path and change time by handle.
+            # Compare each clock across the read. POSIX also permits a cross-check.
+            require(info.st_ctime_ns == after.st_ctime_ns
+                    and opened.st_ctime_ns == finished.st_ctime_ns
+                    and (os.name == 'nt' or info.st_ctime_ns == opened.st_ctime_ns),
                     f'File metadata changed during inventory: {path}')
             require(os.path.samestat(info, after) and info.st_size == record['size'] == after.st_size
                     and info.st_mtime_ns == after.st_mtime_ns and after.st_nlink == 1,
