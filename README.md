@@ -1,21 +1,39 @@
 # Simplest Solution Tasker
 
-Select the simplest complete mechanism from reviewed requirements and prepare its build handoff.
-Use a capable file-access agent or person for interpretation, drafting, and review.
-Use Python standard-library controls for saved runs, evidence, recovery, decisions, debugging, and advisory learning.
-Expect no automatic LLM calls, paid API dependency, or generated requirements from the CLI alone.
+Compare solution design options against reviewed requirements and hand the simplest complete approach to the build team.
 
-## Start
+**Who it helps**
 
-Clone this repository or extract its source ZIP. Install Python 3.10 or newer.
-Run from the extracted folder:
+Analysts and engineers choosing how to meet a request.
 
-```sh
-python -B scripts/scaffold.py --target .
-python -B scripts/tasker.py list
-```
+## Why it matters
 
-Use `py -3` on Windows or `python3` on Debian when needed.
+A small solution can still miss a required outcome.
+
+A written handoff explains the choice and what the build must cover.
+
+## Quick start
+
+Use Python 3.10 or later and a local copy.
+
+1. Run `python -B scripts/scaffold.py --target .` in the extracted folder.
+2. Run `python -B scripts/tasker.py list`.
+
+**Expected result**
+
+You can check the run list before adding reviewed requirements.
+
+## Limits
+
+A person or agent evaluates the options. The commands manage saved work.
+
+## Help
+
+See [Start here](START_HERE.md) for the handoff process.
+
+## Start a run
+
+Use `py -3` on Windows or `python3` on Linux when needed.
 Expect an empty `active_runs` list in a fresh checkout.
 Open this folder in your agent and supply:
 
