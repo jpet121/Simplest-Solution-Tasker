@@ -38,4 +38,3 @@ Checkpoint progress, issues and exact next action before context limits or 200K 
 
 For human controls use [START_HERE.md](START_HERE.md).
 For maintenance read [file map](docs/FILES.md). Preserve runs, sources, decisions, archives, lessons and historical evidence.
-For source checks consult [verification](BUILD_VERIFICATION.md).

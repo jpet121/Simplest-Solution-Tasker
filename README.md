@@ -32,7 +32,7 @@ Preserve IDs and exclusions. Deliver the reviewed solution and build handoff. St
 
 Read [START_HERE.md](START_HERE.md) for Start, List, Resume, and debugging.
 Find SOLUTION.md and BUILD_HANDOFF.md under the selected `runs/<run-id>/`.
-Read [TASKER.md](TASKER.md), [record formats](docs/RECORDS.md), and [verification](BUILD_VERIFICATION.md).
+Read [TASKER.md](TASKER.md) and [record formats](docs/RECORDS.md).
 
 ## Preserve control and privacy
 

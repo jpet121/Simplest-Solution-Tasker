@@ -65,5 +65,3 @@ Use scaffold for a clean installation or preservation-aware comparison; preserve
 Follow [record formats](docs/RECORDS.md) and [the file map](docs/FILES.md) when maintaining this package.
 
 ## If auditing build history
-
-Consult BUILD_VERIFICATION.md for current cleanup evidence and historical pointers.

@@ -2,3 +2,13 @@
 *.py text eol=lf
 *.md text eol=lf
 *.sh text eol=lf
+
+.github export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore
+scripts/test_*.py export-ignore
+scripts/check_public.py export-ignore
+scripts/package_release.py export-ignore
+PUBLIC_FILES.json export-ignore
+examples export-ignore
+BUILD_VERIFICATION.md export-ignore

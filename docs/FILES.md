@@ -11,7 +11,6 @@ Keep shared evidence under references/; follow [reference guidance](../reference
 
 Run scripts/tasker.py for managed work and scripts/scaffold.py for clean installation/comparison.
 Keep scripts/quality.py with tasker.py for content-bound records.
-Run scripts/test_controls.py, test_quality.py, and test_redteam.py in isolated fixtures.
 Read scaffold.PROGRAM for the complete maintained installation inventory.
 Keep .tasker.json as root identity and learning/lessons.json as the sanitized registry.
 
@@ -21,5 +20,4 @@ Keep referenced historical evidence paths intact; avoid flattening user data to 
 
 ## If verifying the public source
 
-Read [public setup](../README.md) and [verification](../BUILD_VERIFICATION.md) for source checks.
 Treat preserved old build exercises separately from active runs and initial reviewer context.
