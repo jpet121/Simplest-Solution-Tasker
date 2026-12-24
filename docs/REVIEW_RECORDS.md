@@ -2,7 +2,7 @@
 
 Save review/execution.md with actual session/tool identity, no-history creation, authorized context, start time, and limits.
 Set freshness false and explain unavailable isolation.
-Save a registration record with actual values:
+Register the reviewer.
 
 ```json
 {
@@ -24,7 +24,17 @@ Avoid legitimizing drafts or lessons by copying them into inputs/.
 
 ```text
 py -3 scripts/tasker.py review --id <run-id> --action prepare --record review/registration.json
+```
+
+Record the source reading.
+
+```text
 py -3 scripts/tasker.py review --id <run-id> --action observe --reviewer practitioner --file review/observations/practitioner.md
+```
+
+Release the draft after recording observations.
+
+```text
 py -3 scripts/tasker.py review --id <run-id> --action release --reviewer practitioner
 ```
 
@@ -34,7 +44,7 @@ After release, supply the preserved DRAFT.md, saved review/releases/ trace, and 
 Repeat with a separate outside reviewer and useful specialists.
 Preserve actual original-reviewer rechecks after supported repair.
 
-Check SOLUTION.md, TRACEABILITY.md, FAILURE_REGISTER.md, BUILD_HANDOFF.md, review/FINDINGS.md, and review/COVERAGE.md before recording closure:
+Before closure, check SOLUTION.md, TRACEABILITY.md, FAILURE_REGISTER.md and BUILD_HANDOFF.md. Check review/FINDINGS.md and review/COVERAGE.md too.
 
 ```json
 {
@@ -50,6 +60,11 @@ Keep reviewed provisional work distinct from readiness for implementation.
 
 ```text
 py -3 scripts/tasker.py review --id <run-id> --action close --reviewer practitioner --record review/close.json
+```
+
+Check the saved status.
+
+```text
 py -3 scripts/tasker.py review --id <run-id> --action status
 ```
 

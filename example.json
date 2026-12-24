@@ -1,0 +1,16 @@
+{
+  "cases": ["R1.A", "R1.B"],
+  "options": [
+    {"name": "Checklist", "burden": [2, 0, 1], "checks": {"R1.A": "Mark a row", "R1.B": "Undo a mark offline"}},
+    {"name": "Portal", "burden": [3, 1, 1], "checks": {"R1.A": "Submit a row"}},
+    {"name": "Workbook", "burden": [3, 1, 1], "checks": {"R1.A": "Tick a cell", "R1.B": "Clear a cell offline"}}
+  ],
+  "choice": "Checklist",
+  "outcome": "Let a clerk track completed tasks offline.",
+  "exclusions": "Exclude shared editing.",
+  "execution": "Printed sheet. No application required.",
+  "prerequisites": "Use the existing printer and a pencil.",
+  "reason": "A single sheet covers both cases without a new dependency.",
+  "sequence": "Print a blank sheet. Ask the clerk to mark and undo one task.",
+  "failures": [["R1.B", "Wrong row marked", "Erase the mark", "Verify the other rows are unchanged"]]
+}

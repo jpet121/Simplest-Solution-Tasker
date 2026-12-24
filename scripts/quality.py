@@ -1,734 +1,495 @@
-"""Content-bound review, bounded debugging and scoped, advisory lessons.
-
-These controls check recorded evidence and ordering, not the truth of an AI claim.
-Semantic review and execution provenance must come from the actual operator.
-"""
-from pathlib import PurePosixPath
-from functools import partial
-from operator import itemgetter
-import json
+"""Evidence is valid only for the sources and artifacts the reviewer actually saw."""
+from pathlib import Path
+from unicodedata import normalize
 import re
-import unicodedata
+import shutil
+import zipfile
 import tasker as t
+from tasker import require, read_json, atomic_json, signature
 
-FINAL = ('SOLUTION.md', 'TRACEABILITY.md', 'FAILURE_REGISTER.md', 'BUILD_HANDOFF.md', 'review/FINDINGS.md', 'review/COVERAGE.md')
-SLUG = re.compile(r'[a-z][a-z0-9-]{0,59}\Z')
-IDENTITY_VERSION = 2
-METHOD_FILES = ('AGENTS.md', 'DECISIONS.md', 'START_HERE.md', 'TASKER.md', 'stages/01-draft.md', 'stages/02-review-repair.md', 'docs/DEBUG-LEARNING.md', 'docs/RECORDS.md', 'docs/EXPERTS-TOOLS.md', 'docs/SOFTWARE-ROUTE.md', 'scripts/tasker.py', 'scripts/quality.py', 'docs/DECISIONS.md', 'docs/FILES.md', 'docs/REVIEW_RECORDS.md', 'docs/DEBUG_RECORDS.md', 'docs/LESSON_RECORDS.md')
-
-
-require = t.require
+LEDGER='review/access.json'
+FINAL=(t.OUTPUT,'TRACEABILITY.md','FAILURE_REGISTER.md','BUILD_HANDOFF.md','review/FINDINGS.md','review/COVERAGE.md')
+ISSUES='debug.json'
 
 
-def text(value):
-    require(isinstance(value, str) and bool(value.strip()), 'A nonempty text value is required')
-    return value.strip()
+def text(s):
+    require(isinstance(s,str) and s.strip(),'Expected meaningful text')
+    return normalize('NFC',s.strip())
 
 
-def identity(value):
-    """Exact identity: preserve operators, punctuation, case and internal spacing."""
-    return unicodedata.normalize('NFC',text(value))
+def strings(items):
+    require(isinstance(items,list) and items,'Expected a nonempty list')
+    return list(map(text,items))
 
 
-def ref(folder, name, source=False):
-    require(isinstance(name,str) and name.strip(), 'A run-relative evidence/file path is required')
-    name = t.managed_relative(folder, name, text_required=not source)
-    raw = (folder/name).read_bytes()
-    require((folder/name).stat().st_nlink == 1, 'Hard-linked evidence refused')
-    return {'path': name, 'sha256': t.digest(raw)}
+def ref(d,p,source=False):
+    name=t.managed_relative(d,p,not source)
+    return dict(path=name,sha256=t.file_record(d/name)['sha256'])
 
 
-def refs(folder, names, source=False):
-    return [ref(folder, n, source=source) for n in names]
+def refs(d,names):
+    return [ref(d,x) for x in strings(names)]
 
 
-def check_ref(folder, record):
-    return ref(folder, record['path'],source=True) == record
-
-
-def read_record(folder, name):
-    ref(folder, name)
-    value = t.read_json(folder/name)
-    require(isinstance(value, dict), 'Record must be a JSON object')
-    return value
-
-
-def source_files(folder):
-    names = ['REQUEST.md', 'sources.json']
-    for source in t.read_json(folder/'sources.json'):
-        path = source['managed_path']
-        require(PurePosixPath(path).parts[0] in ('REQUEST.md', 'inputs'), 'Unexpected managed input')
-        target = folder/path
-        if target.is_dir():
-            names.extend(path+'/'+n for n in t.inventory(target)['files'])
-        else:
-            names.append(path)
-    result = {r['path']:r['sha256'] for r in refs(folder, sorted(set(names)),source=True)}
-    return result
-
-
-def validation_files(root,folder):
-    result={'DECISIONS.md':ref(folder,'DECISIONS.md',source=True)['sha256']}
-    for name in METHOD_FILES:
-        t.safe_component((root/name).parent); t.safe_component(root/name)
-        result['@root/'+name] = t.digest((root/name).read_bytes())
-    return result
-
-
-def frozen(root, folder, names):
-    return {'sources':source_files(folder),
-            'artifacts':{r['path']:r['sha256'] for r in refs(folder, names)},
-            'validation':validation_files(root,folder)}
-
-
-def release_current(root,folder,entry):
-    release=entry['release']
-    current = frozen(root, folder, ('DRAFT.md',))
-    return (release['sources'] == current['sources']
-            and release['artifacts'] == current['artifacts']
-            and check_ref(folder,entry['released_traceability']))
-
-
-def registered_integrity(root,folder,entry):
-    return (entry['source_baseline']==source_files(folder)
-            and check_ref(folder,entry['isolation_evidence'])
-            and entry['context_inventory']==t.inventory(folder/'review/contexts'/entry['id'])
-            and check_ref(folder,entry['observation']) and release_current(root,folder,entry))
-
-
-def classify_change(root,folder,entry,data):
-    current=validation_files(root,folder)
-    prior=entry.get('closure',{}).get('final',{}).get('validation',entry.get('initial_validation'))
-    change=data.get('change_classification')
-    if change is not None:
-        require(isinstance(change,dict),'Change classification must be an object')
-        require(change.get('kind')!='material_owner_change',
-                'Material owner scope/requirement change: amend the governing REQUEST/input source and obtain a new independent source interpretation')
-        require(change.get('kind')=='engineering_or_operating_change','Unknown change classification')
-        text(change.get('reason'))
-        require(isinstance(change.get('affected_ids'),list) and change['affected_ids'],'Name affected IDs for the recheck')
-        for identifier in change['affected_ids']:
-            text(identifier)
-        require(change.get('validation_signature')==t.digest(t.canonical(current).encode('utf-8')),
-                'Recheck classification must bind the current validation signature from review status')
-    require(current==prior or change is not None,
-            'Decisions/method changed: original reviewers may recheck with explicit change_classification; material owner changes need new source interpretation')
-    return change
-
-
-def review_db(folder):
-    value = t.read_json(folder/'review/access.json')
-    require(isinstance(value.get('reviewers'), list), 'Invalid reviewer ledger')
-    return value
-
-
-def indexed(rows, key='id'):
-    result = {row[key]: row for row in rows}
-    require(len(rows) == len(result), 'Duplicate ' + key + ' in registry')
-    return result
-
-
-def review_registration(root, folder, db, data):
-    name = text(data['id'])
-    require(SLUG.fullmatch(name), 'Reviewer ID must be a safe slug')
-    session = text(data['session'])
-    require(all(r['id'] != name and r['session'] != session for r in db['reviewers']),
-            'Reviewer ID/session already used; each reviewer needs its own context')
-    require(session != text(data['author_session']), 'Draft author cannot be the fresh reviewer')
-    require(data['kind'] in ('practitioner', 'outside', 'specialist'), 'Unknown review kind')
-    require(isinstance(data['fresh_context_verified'], bool), 'Freshness must be explicit true or false')
-    context = data['context']
-    require(isinstance(context, list) and context and len(context) == len(set(context)),
-            'Distinct initial source paths required')
-    require('REQUEST.md' in context, 'Initial review needs the original request')
-    for name_in_context in context:
-        allowed = name_in_context in ('REQUEST.md', 'DECISIONS.md', 'sources.json')
-        require(allowed or name_in_context.startswith('inputs/'),
-                'Initial context may contain only original request, source copies and owner decisions')
-    initial = refs(folder, context, source=True)
-    canonical = {r['path'] for r in initial}
-    require(len(canonical) == len(context), 'Duplicate canonical source paths')
-    isolation = ref(folder, data['isolation_evidence'])
-    return {'id': name, 'session': session, 'author_session': text(data['author_session']),
-            'kind': data['kind'], 'perspective': text(data['perspective']), 'rationale': text(data['rationale']),
-            'modeled': True, 'fresh_context_verified': data['fresh_context_verified'],
-            'isolation_evidence': isolation, 'initial_sources': initial, 'source_baseline': source_files(folder),
-            'initial_validation': validation_files(root, folder), 'registered_at': t.now()}
-
-
-def prepare_context(folder, entry):
-    context_root = folder / 'review/contexts' / entry['id']
-    require(not context_root.exists(), 'Initial context already exists; preserved')
-    t.safe_component(context_root.parent)
-    sources = {}
-    for record in entry['initial_sources']:
-        name = record['path']
-        require(name not in sources, 'Duplicate context source')
-        source = folder / name
-        t.safe_component(source)
-        content = source.read_bytes()
-        require(t.digest(content) == record['sha256'], 'Source changed before registration')
-        sources[name] = content
-    context_root.mkdir()
-    for name, content in sources.items():
-        destination = context_root / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with destination.open('xb') as out:
-            out.write(content)
-        require(t.digest(destination.read_bytes()) == t.digest(content), 'Context copy mismatch')
-    t.atomic_json(context_root / 'MANIFEST.json', {'files': entry['initial_sources'], 'instruction':
-        'Read only this context. Save independent observations before receiving draft, lessons, or other findings.'})
-    inventory = t.inventory(context_root)
-    require(set(inventory['files']) == set(sources) | {'MANIFEST.json'}, 'Unexpected context contents')
-    entry['context_inventory'] = inventory
-
-
-def close_review(root, folder, entry, args):
-    require('release' in entry and check_ref(folder, entry['observation']),
-            'Draft release/unchanged observation required')
-    require(registered_integrity(root, folder, entry),
-            'Released draft or saved original mapping changed; preserve original and review the actual revision')
-    data = read_record(folder, args.record)
-    require(data['session'] == entry['session'], 'Closure must identify the registered reviewer session')
-    require(data['disposition'] in ('ready', 'blocked', 'provisional'), 'Unknown design disposition')
-    require(isinstance(data['open_ids'], list), 'Open IDs must be explicit')
-    if data['disposition'] == 'ready':
-        require(not data['open_ids'], 'Ready cannot carry unresolved mandatory IDs')
-        require(entry['fresh_context_verified'], 'Unverified freshness cannot claim ready')
-    require(all(isinstance(key, str) for key in data['open_ids']), 'Invalid open ID')
-    require(len(set(data['open_ids'])) == len(data['open_ids']), 'Duplicate open ID')
-    report = ref(folder, data['report'])
-    require(report['path'] != entry['observation']['path'], 'Keep closure separate from initial observation')
-    classification = classify_change(root, folder, entry, data)
-    history = entry.setdefault('closure_history', [])
-    require(isinstance(history, list), 'Invalid closure history')
-    closure = {'report': report, 'disposition': data['disposition'],
-               'open_ids': data['open_ids'], 'final': frozen(root, folder, FINAL), 'at': t.now(),
-               'change_classification': classification}
-    require(check_ref(folder, report), 'Report changed during closure')
-    history.append(closure)
-    entry['closure'] = closure
-
-
-def review(root, folder, args):
-    if args.action == 'status':
-        return review_status(root, folder)
-    db = review_db(folder)
-    if args.action == 'prepare':
-        entry = review_registration(root, folder, db, read_record(folder, args.record))
-        prepare_context(folder, entry)
-        db['reviewers'].append(entry)
-    else:
-        reviewers = indexed(db['reviewers'])
-        require(args.reviewer in reviewers, 'Unknown or duplicated reviewer ID')
-        entry = reviewers[args.reviewer]
-        require(entry['source_baseline'] == source_files(folder),
-                'Sources changed; register a new review context for affected revision')
-        require(entry['context_inventory'] == t.inventory(folder / 'review/contexts' / entry['id']),
-                'Initial review context changed')
-        if args.action == 'observe':
-            require('observation' not in entry and 'release' not in entry,
-                    'Initial observation already recorded; preserved')
-            entry['observation'] = ref(folder, args.file)
-            entry['observed_at'] = t.now()
-        elif args.action == 'release':
-            require('observation' in entry and check_ref(folder, entry['observation']),
-                    'Save unchanged initial observations before draft release')
-            require('release' not in entry, 'Draft already released; preserve the release record')
-            trace = ref(folder, 'TRACEABILITY.md')
-            released = folder / 'review/releases'
-            released.mkdir(exist_ok=True)
-            trace_path = released / (entry['id'] + '-TRACEABILITY.md')
-            with trace_path.open('xb') as out:
-                out.write((folder / trace['path']).read_bytes())
-            entry['released_traceability'] = ref(folder, trace_path.relative_to(folder).as_posix())
-            entry['release'] = frozen(root, folder, ('DRAFT.md',))
-            entry['released_at'] = t.now()
-        elif args.action == 'close':
-            close_review(root, folder, entry, args)
-    t.atomic_json(folder / 'review/access.json', db)
-    return {'reviewer': entry['id'], 'action': args.action, 'record_saved': True}
-
-
-def review_status(root, folder):
-    sources = source_files(folder)
-    rows, governing, kinds = [], [], set()
-    for entry in review_db(folder)['reviewers']:
-        closure = entry.get('closure', {})
-        try:
-            valid = bool(closure) and registered_integrity(root, folder, entry)
-            valid = valid and check_ref(folder, closure['report'])
-            valid = valid and closure['final'] == frozen(root, folder, FINAL)
-        except (KeyError, OSError, ValueError, t.SafetyError):
-            valid = False
-        reason = 'Content-bound closure current' if valid else 'Missing or changed source/review evidence'
-        current = entry['source_baseline'] == sources
-        rows.append({'id': entry['id'], 'session': entry['session'], 'kind': entry['kind'],
-                     'governing_revision': current, 'current': valid, 'reason': reason,
-                     'fresh_context_verified': entry['fresh_context_verified'],
-                     'disposition': closure.get('disposition')})
-        if current:
-            kinds.add(entry['kind'])
-            governing.append((valid, entry['fresh_context_verified'], closure.get('disposition')))
-    blockers = debug_status(folder)['blockers']
-    required = {'practitioner', 'outside'} <= kinds
-    complete = all((required, all(map(itemgetter(0), governing))))
-    ready = all((complete, not blockers, set(governing) == {(True, True, 'ready')}))
-    return {'reviewers': rows, 'review_complete': complete, 'ready_for_implementation': ready,
-            'validation_signature': t.digest(t.canonical(validation_files(root, folder)).encode('utf-8')),
-            'debug_blockers': blockers, 'product_implemented': False,
-            'limit': 'Content/order checks verify recorded artifacts, not truthful execution or OS-level isolation.'}
-
-
-def claim_status(root, folder, state, status=None):
-    result = {'review_complete': (review_status(root, folder) if status is None else status)['review_complete'],
-              'user_validated': False, 'owner_approved': False}
-    keys = set(result)
-    keys.remove('review_complete')
-    pending = set(filter(state.get, keys))
-    latest = {}
-    # Resolve the most recent assertion before checking the binding.
-    # A stale assertion must never expose an older successful one.
-    for entry in reversed(state.get('claim_evidence', [])):
-        asserted = set(filter(entry.get, pending))
-        latest.update(dict.fromkeys(asserted, entry))
-        pending.difference_update(asserted)
-        if not pending:
-            break
+def intact(d,record):
     try:
-        binding = frozen(root, folder, FINAL)
-    except (OSError, KeyError, ValueError, t.SafetyError):
-        return result
-    for key, entry in latest.items():
+        return record['sha256']==ref(d,record['path'],True)['sha256']
+    except (OSError,ValueError,KeyError):
+        return False
+
+
+def review_db(d):
+    return read_json(d/LEDGER) if (d/LEDGER).exists() else {'reviewers':[]}
+
+
+def source_files(d):
+    names={'REQUEST.md','sources.json'}
+    for row in read_json(d/'sources.json'):
+        key=t.relative(row['managed_path'])
+        require(key=='REQUEST.md' or key.startswith('inputs/'),'Unexpected source location')
+        if row.get('kind')=='directory':
+            names.update(key+'/'+p for p in t.inventory(d/key)['files'])
+        else:
+            names.add(key)
+    return {name:ref(d,name,True)['sha256'] for name in sorted(names)}
+
+
+def validation_files(root,d):
+    from scaffold import PROGRAM
+    values={'DECISIONS.md':ref(d,'DECISIONS.md',True)['sha256']}
+    for file in PROGRAM:
+        if file.endswith('.py') or file.endswith('.md'):
+            values['@root/'+file]=ref(root,file,True)['sha256']
+    return values
+
+
+def artifacts(d,files):
+    return {name:ref(d,name)['sha256'] for name in files}
+
+
+def classify_change(root,d,row,data):
+    value=data.get('change_classification')
+    if value is None:
+        require(row.get('initial_validation')==validation_files(root,d),'Record a current recheck or prepare fresh review')
+        return
+    require(value['kind']=='engineering_or_operating_change','Obtain a new independent source reading')
+    strings(value['affected_ids'])
+    text(value['reason'])
+    require(value['validation_signature']==signature(validation_files(root,d)),'Validation changed')
+
+
+def registered(d,row):
+    context=d/'review/contexts'/t.relative(row['id'])
+    return (row.get('fresh_context_verified') is True and row['session']!=row['author_session']
+            and intact(d,row['isolation_evidence']) and t.inventory(context)==row['context_inventory'])
+
+
+def release_current(root,d,row):
+    try:
+        return (row['release']['sources']==source_files(d) and registered(d,row)
+                and intact(d,row['observation']) and intact(d,row['released_traceability'])
+                and row['release']['artifacts']==artifacts(d,['DRAFT.md']))
+    except (KeyError,ValueError,OSError):
+        return False
+
+
+def review_row(root,d,r,sources,validation,cycle):
+    closure=r.get('closure',{})
+    same=r.get('source_baseline')==sources
+    current=False
+    if same and closure and release_current(root,d,r) and intact(d,closure['report']):
         try:
-            require(entry.get('binding') == binding, 'Stale evidence')
-            result[key] = check_ref(folder, entry['artifact'])
-        except (OSError, KeyError, ValueError, t.SafetyError):
-            result[key] = False
-    return result
+            current=(closure.get('review_cycle',0)==cycle and closure['final']==dict(
+                sources=sources,validation=validation,artifacts=artifacts(d,FINAL)))
+        except (ValueError,OSError,KeyError):
+            pass
+    return dict(id=r['id'],session=r['session'],kind=r['kind'],governing_revision=same,
+                     current=current,disposition=closure.get('disposition'),open_ids=closure.get('open_ids',[]))
 
 
-def debug_status(folder):
-    rows = []
-    blockers = []
-    path = folder / 'debug.json'
-    db = t.read_json(path) if path.exists() else {'format': 1, 'issues': []}
-    for issue in db['issues']:
-        try:
-            current = all(check_ref(folder, r) for r in issue['evidence'] + issue.get('continuation_evidence', []))
-        except (OSError, ValueError, t.SafetyError):
-            current = False
-        row = {'id': issue['id'], 'status': issue['status'], 'evidence_current': current,
-               'affected_ids': issue['affected_ids'], 'rounds': issue['rounds']}
-        rows.append(row)
-        if issue['severity'] == 'blocker' and (row['status'] != 'resolved' or not current):
-            blockers.append(row)
-    return {'issues': rows, 'blockers': blockers,
-            'instruction': 'Only affected IDs are blocked; continue independent authorized work.'}
+def readiness(relevant):
+    if not {'outside','practitioner'}<={r['kind'] for r in relevant}:
+        return False,False
+    for r in relevant:
+        if not r['current'] or r['disposition'] not in ('ready','provisional'):
+            return False,False
+    return True,all(r['disposition']=='ready' and not r['open_ids'] for r in relevant)
 
 
-def debug_continuation(folder, data, history, evidence):
-    continuation = data.get('continuation', {})
-    require(continuation.get('kind') in ('new_evidence', 'failed_check', 'material_assumption'),
-            'A concrete continuation trigger is required')
-    text(continuation.get('detail'))
-    seen = set()
-    for old in history:
-        seen.update(r['sha256'] for r in old['evidence'] + old.get('continuation_evidence', []))
-    novel = {r['sha256'] for r in evidence} - seen
-    if continuation['kind'] == 'new_evidence':
-        require(novel, 'No new evidence content: copying, renaming, reordering or replaying proof does not justify another round')
+def review_status(root,d):
+    state=read_json(d/'state.json')
+    blockers=debug_status(d)['blockers']
+    ledger=review_db(d)
+    validation=validation_files(root,d)
+    sources=source_files(d)
+    cycle=state.get('review_cycle',0)
+    rows=[]
+    for r in ledger['reviewers']:
+        rows.append(review_row(root,d,r,sources,validation,cycle))
+    complete=ready=False
+    if not blockers:
+        complete,ready=readiness([r for r in rows if r['governing_revision']])
+    return dict(protocol=2,reviewers=rows,review_complete=complete,
+                debug_blockers=blockers,validation_signature=signature(validation),
+                binding=signature([cycle,ledger,validation,sources]),ready_for_implementation=ready,
+                product_implemented=False)
+
+
+def status_summary(status):
+    result=status.copy()
+    rows=result.pop('reviewers')
+    return dict(result,reviewer_count=len(rows),needs_attention=[r['id'] for r in rows if not r['current']])
+
+
+def prepare(root,d,db,data):
+    name=text(data['id'])
+    require(re.fullmatch('[a-z][a-z0-9-]{0,59}',name),'Invalid reviewer ID')
+    for k in ('author_session','session','perspective','rationale'):
+        data[k]=text(data[k])
+    require(data['kind'] in ('practitioner','outside','specialist'),'Unknown remit')
+    require(type(data['fresh_context_verified']) is bool,'Declare isolation')
+    require(data['session']!=data['author_session'],'Reviewer cannot be author')
+    for other in db['reviewers']:
+        require(name!=other['id'] and data['session'] not in (other['session'],other['author_session']),
+                'Use a distinct reviewer ID and session')
+    source=source_files(d)
+    paths=set(strings(data['context']))
+    require('REQUEST.md' in paths and paths<=set(source)|{'DECISIONS.md'},'Select inventoried sources only')
+    evidence=ref(d,data['isolation_evidence'])
+    folder=d/'review/contexts'/name
+    folder.mkdir(parents=True)
+    initial=[]
+    for p in sorted(paths|{'sources.json'}):
+        original=ref(d,p,True)
+        target=folder/p
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(d/p,target)
+        require(intact(folder,original),'Changed during context copy')
+        initial.append(original)
+    row={k:data[k] for k in ('id','kind','session','author_session','perspective','rationale','fresh_context_verified')}
+    row.update(registered_at=t.now(),initial_sources=initial,source_baseline=source,
+               initial_validation=validation_files(root,d),context_inventory=t.inventory(folder),isolation_evidence=evidence)
+    db['reviewers'].append(row)
+    return row
+
+
+def lookup(items,name):
+    matches=[item for item in items if item['id']==name]
+    require(len(matches)==1,'Unknown or ambiguous identity')
+    return matches[0]
+
+
+def release_review(root,d,row):
+    require('release' not in row and intact(d,row['observation']),'Save initial observations before release')
+    require(row['initial_validation']==validation_files(root,d) and registered(d,row),'Registration changed')
+    proof=artifacts(d,['DRAFT.md','TRACEABILITY.md'])
+    name='review/releases/'+row['id']+'-TRACEABILITY.md'
+    (d/name).parent.mkdir(exist_ok=True)
+    with (d/name).open('xb') as stream:
+        stream.write((d/'TRACEABILITY.md').read_bytes())
+    require(ref(d,name)['sha256']==proof.pop('TRACEABILITY.md'),'Trace changed')
+    row.update(released_traceability=ref(d,name),released_at=t.now(),
+               release=dict(sources=row['source_baseline'],artifacts=proof,validation=row['initial_validation']))
+
+
+def close_review(root,d,row,data):
+    require(release_current(root,d,row) and data['session']==row['session'],'Release or reviewer mismatch')
+    classify_change(root,d,row,data)
+    require(data['disposition'] in ('ready','provisional','blocked') and isinstance(data['open_ids'],list),
+            'Invalid disposition')
+    if data['open_ids']:
+        strings(data['open_ids'])
+        require(data['disposition']!='ready','Resolve open findings')
+    final=dict(artifacts=artifacts(d,FINAL),validation=validation_files(root,d),sources=source_files(d))
+    if 'closure' in row:
+        row.setdefault('closure_history',[]).append(row['closure'])
+    row['closure']=dict(data,report=ref(d,data['report']),at=t.now(),final=final,
+                        review_cycle=read_json(d/'state.json').get('review_cycle',0))
+
+
+def review(root,d,a,data):
+    db=review_db(d)
+    if a.action=='status':
+        result=review_status(root,d)
+        return status_summary(result) if a.summary else result
+    if a.action=='prepare':
+        row=prepare(root,d,db,data)
+    else:
+        row=lookup(db['reviewers'],a.reviewer)
+        require(row['source_baseline']==source_files(d),'Sources changed. Prepare a fresh reading.')
+        if a.action=='observe':
+            require('observation' not in row and a.file and a.file.startswith('review/observations/'),
+                    'Supply a new reviewer observation')
+            require(t.inventory(d/'review/contexts'/row['id'])==row['context_inventory'],'Reviewer context changed')
+            row.update(observation=ref(d,a.file),observed_at=t.now())
+        elif a.action=='release':
+            release_review(root,d,row)
+        else:
+            close_review(root,d,row,data)
+    atomic_json(d/LEDGER,db)
+    return dict(reviewer=row['id'],action=a.action,context='review/contexts/'+row['id'])
+
+
+def debug_continuation(d,data,history,evidence):
+    if not history:
         return []
-    distinction = refs(folder, continuation.get('distinction', []))
-    require(novel or {r['sha256'] for r in distinction} - seen,
-            'Changed check/material assumption needs a concrete new distinguishing record; unchanged supporting evidence may remain')
-    return distinction
+    info=data['continuation']
+    text(info['detail'])
+    require(info['kind'] in ('new_evidence','failed_check','material_assumption'),'Unsupported continuation')
+    known={f['sha256'] for old in history for key in ('evidence','continuation_evidence') for f in old.get(key,[])}
+    extra=refs(d,info['distinction']) if info.get('distinction') else []
+    require(any(f['sha256'] not in known for f in evidence+(extra if info['kind']!='new_evidence' else [])),
+            'New evidence or distinguishing observation required')
+    return extra
 
 
-def debug_progress(folder, data, evidence, args, previous):
-    history = []
-    require(isinstance(data['id'], str), 'Invalid debug ID')
-    rounds = 0
-    budget = 3
-    extensions = []
-    if previous:
-        history = previous.get('history', []) + [{k: v for k, v in previous.items() if k != 'history'}]
-        rounds = previous['rounds']
-        budget = previous.get('round_budget', 3)
-        extensions = list(previous.get('extension_decisions', []))
-    distinction = []
-    if data['status'] == 'investigating':
-        rounds += 1
-        if previous:
-            distinction = debug_continuation(folder, data, history, evidence)
-    require(all((type(budget) is int, budget >= 3)), 'Invalid investigation budget')
-    if rounds > budget:
-        decision = args.extend_decision
-        require(decision and decision in (folder / 'DECISIONS.md').read_text(encoding='utf-8'),
-                'Investigation budget reached; record an explicit owner extension decision or leave affected scope pending')
-        require(decision not in extensions, 'This extension decision was already consumed; a new actual owner extension is required')
-        extensions.append(decision)
-        budget += 1
-    return {**data, 'evidence': evidence, 'rounds': rounds, 'round_budget': budget,
-            'continuation_evidence': distinction, 'extension_decisions': extensions, 'at': t.now(), 'history': history}
+def debug_status(d):
+    issues=read_json(d/ISSUES)['issues'] if (d/ISSUES).exists() else []
+    latest={row['id']:row for row in issues}
+    blockers=[]
+    for key,row in latest.items():
+        if row['severity']=='blocker' and (row['status']!='resolved' or
+             not all(intact(d,v) for v in row['evidence']+row.get('continuation_evidence',[]))):
+            blockers.append(key)
+    return dict(issues=issues,blockers=blockers)
 
 
-def debug(folder, args):
-    if args.action == 'status':
-        return debug_status(folder)
-    data = read_record(folder, args.record)
-    require(re.fullmatch(r'DBG-\d{3,}', text(data['id'])), 'Use stable DBG-001 style IDs')
-    require(data['status'] in ('investigating', 'resolved', 'backlog'), 'Unknown debug status')
-    require(data['severity'] in ('blocker', 'advisory'), 'Unknown debug severity')
-    require(all((isinstance(data['affected_ids'], list), data['affected_ids'])), 'Affected IDs required')
-    require((data['severity'], data['status']) != ('blocker', 'backlog'), 'Mandatory blockers cannot be hidden in backlog')
-    for key in ('expected', 'observed', 'cause', 'next_action'):
+def validate_issue(data):
+    for key in ('id','expected','observed','cause','next_action'):
         text(data[key])
-    evidence = refs(folder, data['evidence'])
-    require(evidence, 'Observed issue needs evidence')
-    if data['status'] == 'resolved':
-        for key in ('correction', 'verification', 'valid_case', 'failure_case'):
+    strings(data['affected_ids'])
+    require(data['status'] in ('investigating','resolved','backlog','blocked','open'),'Invalid issue state')
+    require(data['severity'] in ('advisory','blocker'),'Invalid severity')
+    require(re.fullmatch('DBG-[0-9]{3,}',data['id']),'Use a stable DBG-001 style ID')
+
+
+def check_transition(d,a,data,history,rounds,extensions):
+    if data['status']=='resolved':
+        require(data['cause_confirmed'] is True,'Confirm the cause')
+        for key in ('correction','verification','valid_case','failure_case'):
             text(data[key])
-        require(data.get('cause_confirmed') is True, 'Resolution needs confirmed cause; otherwise retain hypothesis')
-    path = folder / 'debug.json'
-    db = t.read_json(path) if path.exists() else {'format': 1, 'issues': []}
-    issues = indexed(db['issues'])
-    previous = issues.pop(data['id'], None)
-    item = debug_progress(folder, data, evidence, args, previous)
-    db['issues'] = [*issues.values(), item]
-    t.atomic_json(folder / 'debug.json', db)
-    return {'issue': data['id'], 'status': data['status'], 'rounds': item['rounds'],
-            'remaining_rounds': item['round_budget'] - item['rounds'], 'lesson_promotion_required': False}
+    if data['status']=='backlog':
+        require(data['severity']=='advisory','Blockers cannot enter backlog')
+    if history:
+        require(data['severity']=='blocker' or history[-1]['severity']!='blocker','Keep blocker status')
+    if rounds>3+len(extensions):
+        key=text(a.extend_decision)
+        require(key in (d/'DECISIONS.md').read_text(encoding='utf8') and
+                key not in extensions,'Supply a new owner extension')
+        extensions.append(key)
 
 
-def scope(value):
-    require(isinstance(value,dict) and value, 'Explicit nonempty applicability facts required; no universal default')
-    result={identity(k):identity(v) for k,v in value.items()}
-    require(len(result)==len(value),'Applicability keys collide after normalization')
-    return result
+def issue_history(status,data):
+    previous=next((v for v in status['issues'] if v['id']==data['id']),{})
+    history=previous.get('history',[])+([{k:v for k,v in previous.items() if k!='history'}] if previous else [])
+    rounds=previous.get('rounds',0)+int(data['status']=='investigating')
+    extensions=list(previous.get('extension_decisions',[]))
+    return history,rounds,extensions
 
 
-def lesson_signature(item):
-    value={k:item[k] for k in ('family','trigger','action','scope','exclude','limits','evidence')}
-    value.update(identity_version=item.get('identity_version',0),author_sessions=item.get('author_sessions',[]))
-    return t.digest(t.canonical(value).encode('utf-8'))
+def debug(d,a,data):
+    status=debug_status(d)
+    if a.action=='status':
+        return status
+    validate_issue(data)
+    history,rounds,extensions=issue_history(status,data)
+    check_transition(d,a,data,history,rounds,extensions)
+    evidence=refs(d,data['evidence'])
+    extra=debug_continuation(d,data,history,evidence) if data['status']=='investigating' else []
+    row=dict(data,evidence=evidence,continuation_evidence=extra,extension_decisions=extensions,
+             rounds=rounds,round_budget=3+len(extensions),history=history,at=t.now())
+    others=[v for v in status['issues'] if v['id']!=data['id']]
+    atomic_json(d/ISSUES,dict(format=1,issues=others+[row]))
+    return dict(issue=data['id'],status=data['status'],rounds=rounds,
+                remaining_rounds=row['round_budget']-rounds,lesson_promotion_required=False)
 
 
-def context_current(root, record):
+def archive_inventory(root,run):
+    require(t.ID.fullmatch(run),'Invalid evidence owner')
+    path,=(root/'archives').glob(run+'-*.zip')
+    receipt=t.receipt_for(path)
+    require(receipt['id']==run and t.file_record(path)==receipt['archive'],'Archive evidence changed')
+    t.verify_zip(path,receipt['inventory'])
+    return receipt['inventory']
+
+
+def context_current(root,record):
     try:
-        require(t.ID.fullmatch(record['run']), 'Invalid context run identity')
-        path = record['path']
-        pure = PurePosixPath(path)
-        require(len(pure.parts) == 3 and pure.parts[:2] == ('review', 'contexts') and SLUG.fullmatch(pure.parts[2]),
-                'Invalid registered context path')
-        folder = root / 'runs' / record['run']
-        if folder.exists():
-            t.run_path(root, record['run'])
-            return t.inventory(folder / path) == record['inventory']
-        return archived_match(root, record, True)
-    except (OSError, KeyError, ValueError, t.SafetyError):
-        return False
-
-
-def archived_match(root, record, context):
-    run_id = record['run']
-    path = record['path']
-    prefix = path + '/'
-    for receipt in (root / 'archives').glob('*.zip.json'):
-        t.safe_component(receipt)
-        value = t.read_json(receipt)
-        location = 'archives/' + receipt.name[:-5]
-        require(value.get('location') == location, 'Archive receipt path mismatch')
-        if value.get('source_id') != run_id:
-            continue
-        whole = value['inventory']
-        if context:
-            files = {n[len(prefix):]: v for n, v in whole['files'].items() if n.startswith(prefix)}
-            directory = re.compile(re.escape(prefix)).match
-            dirs = [n[len(prefix):] for n in filter(directory, whole['dirs'])]
-            matches = dict(files=files, dirs=dirs) == record['inventory']
+        run=record['run']
+        require(t.ID.fullmatch(run),'Invalid evidence owner')
+        p=t.relative(record['path'])
+        d=root/'runs'/run
+        if d.exists():
+            t.safe_tree(d/p)
+            current=t.inventory(d/p)
         else:
-            expected = whole['files'].get(path, {})
-            matches = expected.get('sha256') == record['sha256']
-        if matches:
-            archive = root / location
-            t.safe_component(archive)
-            actual = t.verify_zip(archive, whole)
-            return actual == value['sha256']
-    return False
-
-
-def evidence_current(root, item):
-    try:
-        for record in item['evidence']:
-            require(t.ID.fullmatch(record['run']), 'Invalid evidence run identity')
-            folder = root / 'runs' / record['run']
-            if folder.exists():
-                t.run_path(root, record['run'])
-                require(check_ref(folder, {k: record[k] for k in ('path', 'sha256')}), 'Evidence changed')
-            else:
-                require(archived_match(root, record, False), 'Original evidence unavailable after deletion')
-        return True
-    except (OSError, KeyError, ValueError, t.SafetyError):
+            index=archive_inventory(root,run)
+            prefix=p+'/'
+            current=dict(files={i[len(prefix):]:v for i,v in index['files'].items() if i.startswith(prefix)},
+                         dirs=[i[len(prefix):] for i in index['dirs'] if i.startswith(prefix)])
+        return record['inventory']==current
+    except (OSError,ValueError,KeyError,zipfile.BadZipFile):
         return False
 
 
-def active_lesson(root,item):
-    return (item['status']=='accepted' and item.get('identity_version')==IDENTITY_VERSION
-            and item.get('accepted_signature')==lesson_signature(item)
-            and item.get('accepted_metadata_signature')==t.digest(t.canonical({
-                'acceptance':item.get('acceptance'),'conflicts':item.get('conflicts')}).encode('utf-8'))
-            and evidence_current(root,item) and evidence_current(root,{'evidence':item.get('acceptance',{}).get('evidence',[])})
-            and bool(item.get('acceptance',{}).get('evidence'))
-            and context_current(root,item.get('acceptance',{}).get('context',{})))
-
-
-def similar(db, item):
-    # Normalize once per eligible lesson. Keep exact identity separate from word overlap.
-    query = text(item['trigger'] + ' ' + item['action'])
-    words = set(re.findall(r'\w+', unicodedata.normalize('NFKC', query).casefold()))
-    require(words, 'Normalized text must contain a word or number')
-    result = []
-    for other in db['lessons']:
-        if other['id'] == item.get('id') or other['status'] in ('retired', 'superseded'):
-            continue
-        value = text(other['trigger'] + ' ' + other['action'])
-        terms = set(re.findall(r'\w+', unicodedata.normalize('NFKC', value).casefold()))
-        require(terms, 'Normalized text must contain a word or number')
-        overlap = len(words & terms)
-        if other['family'] == item['family'] or 3 * overlap >= len(words) + len(terms):
-            result.append(other['id'])
+def fact_map(data):
+    require(isinstance(data,dict) and data,'Expected nonempty project facts')
+    result={text(k):text(v) for k,v in data.items()}
+    require(len(result)==len(data),'Ambiguous fact names')
     return result
 
 
-def save_candidate(db, folder, args, data, fingerprints):
-    item = dict(family=identity(text(data['family'])), trigger=identity(text(data['trigger'])),
-                action=identity(text(data['action'])), limits=identity(text(data['limits'])))
-    item['scope'] = scope(data['scope'])
-    require(isinstance(data['exclude'], list), 'Exclusions must be explicit')
-    item['exclude'] = list(map(scope, data['exclude']))
-    item['evidence'] = [{'run': args.id, **r} for r in refs(folder, data['evidence'])]
-    require(item['evidence'], 'Lesson needs actual evidence; a transcript anecdote alone is not a validated fix')
-    item['author_session'] = text(data['author_session'])
-    item['author_sessions'] = [item['author_session']]
-    item['identity_version'] = IDENTITY_VERSION
-    key = item.copy()
-    for k in ('evidence', 'author_session', 'author_sessions'):
-        del key[k]
-    item['fingerprint'] = t.digest(t.canonical(key).encode('utf-8'))
-    fingerprint = item['fingerprint']
-    existing = fingerprints.get(fingerprint)
-    unchanged = False
-    if existing:
-        combined = list({t.canonical(r): r for r in existing['evidence'] + item['evidence']}.values())
-        unchanged = combined == existing['evidence']
-        if not unchanged:
-            target = existing.copy()
-            db['lessons'][db['lessons'].index(existing)] = target
-            existing = target
-            existing['evidence'] = combined
-            existing['status'] = 'candidate'
-            existing['author_sessions'] = sorted(set(existing['author_sessions'] + [item['author_session']]))
-            existing.pop('accepted_signature', None)
-        target = existing
-    else:
-        number = max([int(i['id'][4:]) for i in db['lessons']] + [0]) + 1
-        item.update(id='LSN-' + str(number).zfill(3), status='candidate', created_at=t.now())
+def similar(db,item):
+    return [v['id'] for v in db['lessons'] if v['id']!=item['id'] and
+            (v['family'].casefold()==item['family'].casefold() or v['trigger'].casefold()==item['trigger'].casefold())]
+
+
+def proof_intact(root,row):
+    run=row['run']
+    require(t.ID.fullmatch(run),'Invalid evidence owner')
+    d=root/'runs'/run
+    key=t.relative(row['path'])
+    if d.exists():
+        return intact(d,row)
+    return archive_inventory(root,run)['files'][key]['sha256']==row['sha256']
+
+
+def usable(root,item):
+    if (item.get('status'),item.get('identity_version'))!=('accepted',2):
+        return False
+    try:
+        if signature({k:v for k,v in item.items() if k!='seal'})!=item['seal']:
+            return False
+        proof=item['acceptance']
+        if not context_current(root,proof['context']):
+            return False
+        return all(proof_intact(root,row) for row in proof['checks']+item['evidence'])
+    except (KeyError,ValueError,OSError,zipfile.BadZipFile):
+        return False
+
+
+def lesson_identity(data):
+    meaning={k:text(data[k]) for k in ('family','trigger','action','limits')}
+    require(isinstance(data['exclude'],list),'Expected exclusions')
+    meaning.update(scope=fact_map(data['scope']),exclude=sorted(map(fact_map,data['exclude']),key=t.canonical))
+    key=signature(meaning)
+    return meaning,key
+
+
+def merge_evidence(d,db,item,data,meaning,key,duplicate):
+    incoming=[dict(v,run=d.name,author=text(data['author_session'])) for v in refs(d,data['evidence'])]
+    added=[v for v in incoming if v not in item['evidence']]
+    if added:
+        if duplicate:
+            db['history'].append(dict(previous=item.copy(),time=t.now()))
+        evidence=item['evidence']+added
+        stable_id=item['id']
+        item.clear()
+        item.update(meaning,id=stable_id,
+                    evidence=evidence,identity_version=2,key=key,status='candidate',signature=signature([meaning,evidence]))
+
+
+def lesson_candidate(d,db,data):
+    meaning,key=lesson_identity(data)
+    item=next((v for v in db['lessons'] if v.get('key')==key and v.get('identity_version')==2),None)
+    duplicate=item is not None
+    if item is None:
+        item=dict(meaning,id=f"LSN-{len(db['lessons'])+1:03}",key=key,evidence=[],identity_version=2)
         db['lessons'].append(item)
-        target = item
-    result = {'id': target['id'], 'exact_duplicate_merged': existing is not None,
-              'possible_related': similar(db, target), 'status': target['status'], 'signature': lesson_signature(target)}
-    return result, unchanged
+    merge_evidence(d,db,item,data,meaning,key,duplicate)
+    return dict(item,exact_duplicate_merged=duplicate,possible_related=similar(db,item))
 
 
-def match_lessons(root, folder, db, args):
-    facts = scope(read_record(folder, args.facts))
-    matched = []
-    skipped = []
-    for item in db['lessons']:
-        applicable = all(facts.get(k) == v for k, v in item['scope'].items())
-        excluded = any(all(facts.get(k) == v for k, v in e.items()) for e in item['exclude'])
-        if not applicable:
-            continue
-        if excluded or not active_lesson(root, item):
-            skipped.append({'id': item['id'], 'reason': 'Excluded, unaccepted or stale evidence/review'})
-        else:
-            matched.append({'id': item['id'], 'trigger': item['trigger'], 'action': item['action'],
-                            'limits': item['limits'], 'conflicts': item.get('conflicts', [])})
-    return {'suggestions': matched, 'skipped': skipped,
-            'authority': 'Advisory; current requirements and owner decisions govern.',
-            'semantic_limit': 'Facts must be inventoried honestly; matching is conditional exact matching, not inferred applicability.'}
-
-
-def accept_lesson(root, folder, db, item, data, args):
-    require(item['status'] == 'candidate', 'Only a candidate can be accepted')
-    require(item.get('identity_version') == IDENTITY_VERSION and item.get('author_sessions'),
-            'Legacy lesson identity/contributor provenance is unverified; preserve history and create a reviewed candidate from original evidence')
-    require(evidence_current(root, item), 'Candidate evidence missing/changed')
-    reviewers = indexed(review_db(folder)['reviewers'])
-    require(data['reviewer'] in reviewers, 'Unknown or duplicated reviewer ID')
-    entry = reviewers[data['reviewer']]
-    require(all((entry['fresh_context_verified'], 'release' in entry)) and registered_integrity(root, folder, entry),
-            'Fresh registered reviewer with saved observation and draft release required')
-    require(entry['session'] not in item['author_sessions'], 'Any lesson/evidence contributor cannot approve that canonical lesson')
-    classification = classify_change(root, folder, entry, data)
-    require(data['signature'] == lesson_signature(item), 'Lesson changed since review')
-    report = ref(folder, data['report'])
-    require(data.get('sanitized') is True, 'Explicit sanitized-content review required; raw private evidence stays local')
-    related = set(similar(db, item))
-    dispositions = data['related_dispositions']
-    require(isinstance(dispositions, dict) and set(dispositions) == related,
-            'Disposition required for every related/possible duplicate lesson')
-    for value in dispositions.values():
-        text(value)
-    conflicts = data['conflicts']
-    require(isinstance(conflicts, list), 'Conflicts must be explicit')
-    known = {i['id'] for i in db['lessons']} - {item['id']}
-    for conflict in conflicts:
-        require(conflict['id'] in known, 'Unknown/self conflict')
+def accept(root,d,db,item,data):
+    require(item['status']=='candidate' and data['signature']==item['signature'] and data['sanitized'] is True,
+            'Review the current sanitized candidate')
+    reviewer=lookup(review_db(d)['reviewers'],data['reviewer'])
+    require(release_current(root,d,reviewer),'Reviewer evidence is stale')
+    classify_change(root,d,reviewer,data)
+    require(all(v['author']!=reviewer['session'] for v in item['evidence']),'Contributor cannot accept own lesson')
+    for name in similar(db,item):
+        text(data['related_dispositions'][name])
+    for conflict in data['conflicts']:
+        lookup(db['lessons'],conflict['id'])
         text(conflict['reason'])
         text(conflict['applicability_difference'])
-    evidence = (report, entry['isolation_evidence'], entry['observation'], ref(folder, args.record),
-                ref(folder, 'DRAFT.md'), entry['released_traceability'])
-    item.update(status='accepted', accepted_signature=lesson_signature(item), last_validated=t.now(),
-                acceptance={'reviewer_session': entry['session'], 'report': {'run': args.id, **report},
-                            'evidence': [{'run': args.id, **r} for r in evidence],
-                            'context': {'run': args.id, 'path': 'review/contexts/' + entry['id'],
-                                        'inventory': entry['context_inventory']},
-                            'change_classification': classification, 'related_dispositions': dispositions},
-                conflicts=conflicts)
-    item['accepted_metadata_signature'] = t.digest(t.canonical({
-        'acceptance': item['acceptance'], 'conflicts': item['conflicts']}).encode('utf-8'))
+    checks=[ref(d,data['report']),reviewer['isolation_evidence'],reviewer['observation'],reviewer['released_traceability']]
+    for key in (*reviewer['source_baseline'],'DRAFT.md','DECISIONS.md'):
+        checks.append(ref(d,key,True))
+    context=dict(run=d.name,path='review/contexts/'+reviewer['id'],inventory=reviewer['context_inventory'])
+    item.update(status='accepted',conflicts=data['conflicts'],acceptance=dict(data,context=context,
+                checks=[dict(v,run=d.name) for v in checks],session=reviewer['session'],at=t.now()))
+    item['seal']=signature(item)
+    require(usable(root,item),'Lesson evidence changed before acceptance')
 
 
-def use_lesson(root, folder, item, data, args):
-    require(active_lesson(root, item), 'Lesson is unaccepted or stale')
-    facts = scope(read_record(folder, args.facts))
-    require(all(facts.get(k) == v for k, v in item['scope'].items()), 'Lesson does not match inventoried facts')
-    text(data['reason'])
-    text(data['affected_ids'])
-    require(data['decision'] in ('apply', 'exception', 'reject'), 'Choose apply, exception or reject')
-    excluded = any(all(facts.get(k) == v for k, v in e.items()) for e in item['exclude'])
-    require(not excluded or data['decision'] != 'apply', 'Excluded context cannot apply this lesson')
-    local = folder / 'learning.json'
-    uses = t.read_json(local) if local.exists() else {'uses': []}
-    uses['uses'].append({**data, 'id': item['id'], 'signature': lesson_signature(item), 'facts': facts, 'at': t.now()})
-    t.atomic_json(local, uses)
-    return {'recorded': True, 'shared_lesson_changed': False,
-            'authority': 'Run-local rationale; requirements remain authoritative.'}
+def match_lessons(root,d,db,a):
+    facts=fact_map(read_json(d/t.managed_relative(d,a.facts)))
+    found=dict(suggestions=[],skipped=[])
+    for item in db['lessons']:
+        if not item['scope'].items()<=facts.items():
+            continue
+        excluded=any(rule.items()<=facts.items() or not rule.keys()<=facts.keys() for rule in item['exclude'])
+        bucket='suggestions' if not excluded and usable(root,item) else 'skipped'
+        found[bucket].append(item)
+    return found
 
 
-def modify_lesson(root, folder, db, index, data, args):
-    require(args.lesson in index, 'Unknown lesson')
-    item = index[args.lesson]
-    require(args.action in ('accept', 'use', 'retire', 'supersede'), 'Unknown registry action')
-    if args.action == 'use':
-        return use_lesson(root, folder, item, data, args)
-    previous = item.copy()
-    if args.action == 'accept':
-        accept_lesson(root, folder, db, item, data, args)
+def use_lesson(root,d,item,data,a):
+    require(usable(root,item),'No current acceptance')
+    require(item in match_lessons(root,d,dict(lessons=[item]),a)['suggestions'],'Outside current facts')
+    require(data['decision'] in ('apply','reject','exception'),'Invalid lesson use')
+    for k in ('affected_ids','reason'):
+        text(data[k])
+    path=d/'learning.json'
+    db=read_json(path) if path.exists() else dict(uses=[])
+    record=dict(data,id=item['id'],signature=item['signature'],time=t.now(),facts=ref(d,a.facts))
+    db['uses'].append(record)
+    atomic_json(path,db)
+    return record
+
+
+def revise_lesson(root,d,db,a,data):
+    item=lookup(db['lessons'],a.lesson)
+    if a.action=='use':
+        return use_lesson(root,d,item,data,a)
+    db['history'].append(dict(previous=item.copy(),time=t.now()))
+    if a.action=='accept':
+        accept(root,d,db,item,data)
     else:
         text(data['reason'])
-        if args.action == 'supersede':
-            replacement = index.get(data['replacement'])
-            require(replacement, 'Replacement must be a distinct current accepted lesson')
-            require(replacement['id'] != item['id'], 'Replacement must be a distinct current accepted lesson')
-            require(active_lesson(root, replacement), 'Replacement must be a distinct current accepted lesson')
-            item['superseded_by'] = replacement['id']
-        item.update(status={'retire': 'retired', 'supersede': 'superseded'}[args.action], reason=data['reason'])
-    result = {'id': item['id'], 'status': item['status']}
-    require(item['id'] == previous['id'], 'Lesson identity changed during update')
-    path = root / 'learning/lessons.json'
-    t.safe_component(path.parent)
-    t.safe_component(path)
-    db['history'].append({'at': t.now(), 'action': args.action, 'run': args.id,
-                          **result, 'previous': previous})
-    t.atomic_json(path, db)
+        if a.action=='supersede':
+            replacement=lookup(db['lessons'],data['replacement'])
+            require(replacement!=item and usable(root,replacement),'Choose another accepted lesson')
+        item.update(status='retired' if a.action=='retire' else 'superseded',decision=data)
+    return item
+
+
+def lesson_request(root,d,a,data):
+    path=root/'learning/lessons.json'
+    t.safe_tree(path)
+    db=read_json(path)
+    if a.action=='list':
+        return dict(lessons=[dict(item,usable=usable(root,item)) for item in db['lessons']])
+    if a.action=='match':
+        return match_lessons(root,d,db,a)
+    old=signature(db)
+    if a.action=='candidate':
+        result=lesson_candidate(d,db,data)
+    else:
+        result=revise_lesson(root,d,db,a,data)
+    if old!=signature(db):
+        atomic_json(path,db)
     return result
 
 
-def lessons(root, folder, args):
-    path=root/'learning/lessons.json'; t.safe_component(path.parent); t.safe_component(path)
-    db=t.read_json(path)
-    require(all((db.get('format')==1, isinstance(db.get('lessons'),list))), 'Invalid lesson registry')
-    index = indexed(db['lessons'])
-    fingerprints = {}
-    for item in db['lessons']:
-        status = item['status']
-        require(status in ('candidate','accepted','superseded','retired'), 'Unknown lesson status')
-        if status in ('candidate', 'accepted'):
-            fingerprints.setdefault(item.get('fingerprint'), item)
-    if args.action == 'list':
-        return {'lessons': [{'id': i['id'], 'family': i['family'], 'status': i['status'],
-                             'identity_version': i.get('identity_version', 0), 'contributors': i.get('author_sessions', []),
-                             'usable': active_lesson(root, i), 'scope': i['scope'],
-                             'signature': lesson_signature(i)} for i in db['lessons']]}
-    if args.action == 'match':
-        return match_lessons(root, folder, db, args)
-    data = read_record(folder, args.record)
-    if args.action == 'candidate':
-        result, unchanged = save_candidate(db, folder, args, data, fingerprints)
-        if unchanged:
-            return {**result, 'registry_changed': False}
-        previous = index.get(result['id'])
-        db['history'].append({'at': t.now(), 'action': args.action, 'run': args.id,
-                              **result, 'previous': previous})
-        t.atomic_json(path, db)
-        return result
-    else:
-        return modify_lesson(root, folder, db, index, data, args)
-
-
-def add_parsers(commands):
-    p=commands.add_parser('review',help='Record source-only contexts, observations, draft release and final closure')
-    p.add_argument('--id',required=True)
-    p.add_argument('--action',required=True,choices=['prepare','observe','release','close','status'])
-    p.add_argument('--reviewer',
-                   help='Registered reviewer ID for observe, release or close')
-    p.add_argument('--record',
-                   help='Run-relative JSON record for this action')
-    p.add_argument('--file',
-                   help='Run-relative path to the initial observation')
-    p=commands.add_parser('debug',help='Record evidence and bounded investigation; no mandatory lesson promotion')
-    p.add_argument('--id',required=True)
-    p.add_argument('--action',required=True,choices=['record','status'])
-    p.add_argument('--record',
-                   help='Run-relative JSON record for this action')
-    p.add_argument('--extend-decision',
-                   help='Reference to an unused investigation extension decision')
-    p=commands.add_parser('lessons',help='Candidate, review, retrieve and apply scoped advisory lessons')
-    p.add_argument('--id')
-    p.add_argument('--action',required=True,choices=['list','candidate','accept','match','use','retire','supersede'])
-    p.add_argument('--record',
-                   help='Run-relative JSON record for this action')
-    p.add_argument('--lesson',
-                   help='Lesson ID for accept, use, retire or supersede')
-    p.add_argument('--facts',
-                   help='Run-relative applicability facts for match or use')
-
-
-def dispatch(root, args):
-    operations = {'review': partial(review, root), 'debug': debug, 'lessons': partial(lessons, root)}
-    require(args.command in operations, 'Unknown quality command')
-    operation = operations[args.command]
-    action = (args.command, args.action)
-    if action == ('lessons', 'list'):
-        folder = t.run_path(root, args.id) if args.id else None
-        return operation(folder, args)
-    require(args.id, 'This action requires --id')
-    if action in (('review', 'status'), ('debug', 'status'), ('lessons', 'match')):
-        folder = t.run_path(root, args.id)
-        return operation(folder, args)
-    writes = {
-        'review': {'prepare', 'observe', 'release', 'close'},
-        'debug': {'record'},
-        'lessons': {'candidate', 'accept', 'use', 'retire', 'supersede'},
-    }
-    require(args.action in writes[args.command], 'Unsupported mutation')
-    if action not in (('review', 'observe'), ('review', 'release')):
-        require(args.record, 'This action needs --record run-relative.json')
-    if action == ('lessons', 'use'):
-        require(args.facts, 'Lesson use requires inventoried facts')
-    with t.writer(root):
-        folder = t.run_path(root, args.id)
-        return operation(folder, args)
+def dispatch(root,a):
+    require(not a.summary or (a.command,a.action)==('review','status'),'Use summary with review status')
+    d=t.run_path(root,a.id) if a.id else None
+    require(d or a.action=='list','Select a run')
+    data=read_json(d/t.managed_relative(d,a.record)) if a.record and d else {}
+    if a.command=='review':
+        return review(root,d,a,data)
+    if a.command=='debug':
+        return debug(d,a,data)
+    return lesson_request(root,d,a,data)

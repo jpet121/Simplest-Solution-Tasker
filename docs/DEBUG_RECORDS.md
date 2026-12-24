@@ -1,6 +1,6 @@
 # Record a concrete defect
 
-Save an issue record with actual values:
+Record the actual issue.
 
 ```json
 {
@@ -19,6 +19,11 @@ Save an issue record with actual values:
 
 ```text
 py -3 scripts/tasker.py debug --id <run-id> --action record --record debug/issue.json
+```
+
+Check the saved status.
+
+```text
 py -3 scripts/tasker.py debug --id <run-id> --action status
 ```
 

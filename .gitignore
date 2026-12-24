@@ -15,3 +15,4 @@ DBG-*.json
 /dist/
 /references/*
 !/references/README.md
+/work/

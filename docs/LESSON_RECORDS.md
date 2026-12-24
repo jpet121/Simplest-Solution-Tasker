@@ -1,6 +1,6 @@
 # Record and use advisory lessons
 
-Save concise sanitized candidate text and local evidence references:
+Save a sanitized lesson with local evidence.
 
 ```json
 {
@@ -17,6 +17,11 @@ Save concise sanitized candidate text and local evidence references:
 
 ```text
 py -3 scripts/tasker.py lessons --id <run-id> --action candidate --record debug/lesson.json
+```
+
+List the lessons.
+
+```text
 py -3 scripts/tasker.py lessons --action list
 ```
 
@@ -50,6 +55,11 @@ Retain full source interpretation for material owner changes.
 
 ```text
 py -3 scripts/tasker.py lessons --id <run-id> --action accept --lesson LSN-001 --record review/accept.json
+```
+
+Check the current facts.
+
+```text
 py -3 scripts/tasker.py lessons --id <run-id> --action match --facts facts.json
 ```
 

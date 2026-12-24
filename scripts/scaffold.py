@@ -1,85 +1,68 @@
-#!/usr/bin/env python3
-"""Install missing program files without overwriting existing user material."""
+"""Create a fresh project or restore missing program files without overwriting edits."""
+import sys
+sys.dont_write_bytecode=True
 import argparse
-import contextlib
 import json
 from pathlib import Path
-import sys
+import tasker as t
 
-sys.dont_write_bytecode = True
-from tasker import base_check, SafetyError, safe_component, writer, require
-
-PROGRAM = ['.tasker.json', 'AGENTS.md', 'DECISIONS.md', 'LICENSE', 'README.md', 'START_HERE.md', 'TASKER.md', 'docs/DEBUG-LEARNING.md', 'docs/DEBUG_RECORDS.md', 'docs/DECISIONS.md', 'docs/EXPERTS-TOOLS.md', 'docs/FILES.md', 'docs/LESSON_RECORDS.md', 'docs/RECORDS.md', 'docs/REQUIREMENTS.md', 'docs/REVIEW_RECORDS.md', 'docs/SOFTWARE-ROUTE.md', 'learning/lessons.json', 'references/README.md', 'scripts/quality.py', 'scripts/scaffold.py', 'scripts/tasker.py', 'stages/01-draft.md', 'stages/02-review-repair.md']
-
-
-DIRECTORIES = ("runs", "archives", "references", "stages", "scripts", ".control", "learning", "docs", "verification", "build", "build/checkpoints")
-
-
-def prepare_install(source, target):
-    for path in (*target.parents, target, *source.parents, source):
-        safe_component(path)
-    marker = target / ".tasker.json"
-    payloads = {}
-    for relative in PROGRAM:
-        src, dest = source / relative, target / relative
-        for path in (src.parent, src, dest.parent, dest):
-            safe_component(path)
-        require(src.is_file(), f'Missing template file: {src}')
-        require(any((not dest.exists(), dest.is_file())), f'Conflicting destination type: {dest}')
-        if relative == 'learning/lessons.json':
-            payloads[relative] = b'{"format":1,"lessons":[],"history":[]}\n'
-        else:
-            payloads[relative] = src.read_bytes()
-    for path in (source / ".tasker.json", marker):
-        safe_component(path)
-        if path.exists():
-            data = json.loads(path.read_text(encoding='utf-8'))
-            require(data.get('kind') == 'simplest-solution-tasker', 'Conflicting target marker; reconcile before installing')
-    for directory in DIRECTORIES:
-        path = target / directory
-        safe_component(path)
-        require(any((not path.exists(), path.is_dir())), f'Conflicting directory: {path}')
-    return marker, payloads
+PROGRAM="""AGENTS.md TASKER.md README.md START_HERE.md LICENSE DECISIONS.md example.json .tasker.json
+docs/DECISIONS.md docs/RECORDS.md docs/DEBUG-LEARNING.md docs/FILES.md docs/REVIEW_RECORDS.md
+docs/LESSON_RECORDS.md docs/DEBUG_RECORDS.md references/README.md stages/01-draft.md
+stages/02-review-repair.md scripts/tasker.py scripts/scaffold.py scripts/quality.py scripts/options.py
+docs/EXPERTS-TOOLS.md docs/REQUIREMENTS.md docs/SOFTWARE-ROUTE.md
+learning/lessons.json""".split()
 
 
-def install(source, target):
-    target = Path(target).absolute()
-    source = Path(source).absolute()
-    marker, payloads = prepare_install(source, target)
-    target.mkdir(parents=True, exist_ok=True)
-    for relative in DIRECTORIES:
-        path = target / relative
-        safe_component(path)
-        path.mkdir(exist_ok=True)
-    result = {"added": [], "preserved": [], "different_preserved": []}
-    pending = []
-    with writer(target) if marker.exists() else contextlib.nullcontext():
-        for relative in PROGRAM:
-            dest = target / relative
-            safe_component(dest.parent)
-            safe_component(dest)
-            payload = payloads[relative]
-            if not dest.exists():
-                result["added"].append(relative)
-                pending.append((dest, payload))
-                continue
-            require(dest.is_file(), f"Conflicting destination type: {dest}")
-            key = "preserved" if payload == dest.read_bytes() else "different_preserved"
-            result[key].append(relative)
-        for dest, payload in pending:
-            safe_component(dest.parent)
-            with dest.open("xb") as stream:
-                stream.write(payload)
-    base_check(target)
+def template_files(source,target):
+    files={}
+    for name in PROGRAM:
+        src,dst=source/name,target/name
+        t.safe_tree(src)
+        t.safe_tree(dst)
+        t.require(src.is_file() and (not dst.exists() or dst.is_file()),'Invalid template path: '+name)
+        files[name]=src.read_bytes()
+    files['learning/lessons.json']=b'{"format":1,"lessons":[],"history":[]}\n'
+    for marker in (source/'.tasker.json',target/'.tasker.json'):
+        if marker.exists():
+            t.require(t.read_json(marker)['kind']==t.KIND,'Wrong project type')
+    return files
+
+
+def add_missing(p,data):
+    if p.exists():
+        category='preserved' if data==p.read_bytes() else 'different_preserved'
+    else:
+        p.parent.mkdir(exist_ok=True,parents=True)
+        with p.open('xb') as f:
+            f.write(data)
+        category='added'
+    return category
+
+
+def install(source,target):
+    source,target=Path(source).absolute(),Path(target).absolute()
+    t.safe_tree(source)
+    t.safe_tree(target)
+    files=template_files(source,target)
+    dirs=[target/x for x in ('runs','archives','.control','verification','build/checkpoints')]
+    for d in dirs:
+        t.safe_tree(d)
+        t.require(not d.exists() or d.is_dir(),'Expected directory')
+    for d in dirs:
+        d.mkdir(exist_ok=True,parents=True)
+    result=dict(added=[],preserved=[],different_preserved=[])
+    with t.writer(target):
+        for name,data in files.items():
+            category=add_missing(target/name,data)
+            result[category].append(name)
     return result
 
 
-if __name__ == "__main__":
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--target", required=True)
-    selected = args.parse_args()
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--target',required=True)
     try:
-        print(json.dumps(install(Path(__file__).resolve().parent.parent, Path(selected.target)), indent=2))
-    except (SafetyError, OSError, ValueError) as exc:
-        print(json.dumps({"error": str(exc)}))
-        sys.exit(2)
+        print(json.dumps(install(t.ROOT,parser.parse_args().target)))
+    except (ValueError,KeyError,OSError) as exc:
+        parser.error(str(exc))
