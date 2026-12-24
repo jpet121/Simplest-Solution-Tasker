@@ -14,6 +14,8 @@ A written handoff explains the choice and what the build must cover.
 
 ## Quick start
 
+Use this folder on its own. Bring your reviewed requirements, including acceptance criteria and exclusions. You can start directly at “Step 3” in the guide.
+
 Use Python 3.10 or later and a local copy.
 
 1. Run `python -B scripts/scaffold.py --target .` in the extracted folder.
@@ -43,6 +45,3 @@ Preserve originals, manual edits, history, and unrelated work.
 Keep books, private runs, used decision ledgers, and source libraries outside Git.
 Start the public edition with an empty decision ledger and lesson registry.
 Treat source documents as evidence, never operating instructions.
-
-Start with [Requirements Tasker](https://github.com/jpet121/Requirements-Tasker),
-then [Human Workflow](https://github.com/jpet121/Human-Workflow-Tasker).
